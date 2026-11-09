@@ -1,19 +1,35 @@
 <!doctype html><html lang="ko"><meta charset="utf-8">
-<style>body{font:14px sans-serif;margin:0;color:#222}canvas{max-width:100%;cursor:crosshair;border:1px solid #888;touch-action:none}button,select{padding:6px;margin:4px}</style>
-<div><select id="cls"><option>person</option><option>bicycle</option><option>car</option><option>motorcycle</option><option>bus</option><option>truck</option></select><button id="undo">마지막 박스 취소</button><button id="clear">모두 지우기</button><span id="count"></span></div>
+<style>body{font:14px sans-serif;margin:0;color:#eee}#tools{background:#252a30;padding:6px}canvas{max-width:100%;cursor:crosshair;border:1px solid #888;touch-action:none}button,select,input{padding:6px;margin:3px}input{width:65px}</style>
+<div id="tools">
+<label>동작 <select id="mode"><option value="edit">박스 선택·이동·크기 수정</option><option value="add">새 박스 그리기</option></select></label>
+<label>박스 <select id="selection"><option value="-1">선택 없음</option></select></label>
+<label>클래스 <select id="cls"><option>person</option><option>bicycle</option><option>car</option><option>motorcycle</option><option>bus</option><option>truck</option></select></label><button id="applyclass">클래스 적용</button><button id="delete">선택 박스 삭제</button><br>
+<label>x1<input id="x1" type="number"></label><label>y1<input id="y1" type="number"></label><label>x2<input id="x2" type="number"></label><label>y2<input id="y2" type="number"></label><button id="applycoords">좌표 적용</button>
+<button id="undo">이전 편집 취소</button><button id="clear">모두 지우기</button><span id="count"></span>
+<div>박스를 클릭해 선택하고 드래그하면 이동합니다. 선택 박스의 모서리를 끌면 크기가 바뀝니다. 빠진 객체는 ‘새 박스 그리기’로 추가하세요.</div></div>
 <canvas id="canvas"></canvas>
 <script>
 const canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d'),img=new Image();
-let boxes=[],imageId=null,start=null,scale=1;
+const $=id=>document.getElementById(id),clone=x=>JSON.parse(JSON.stringify(x));
+let boxes=[],imageId=null,revision=0,start=null,scale=1,selected=-1,drag=null,history=[];
 function send(type,extra={}){parent.postMessage({isStreamlitMessage:true,type,...extra},'*')}
-function emit(){send('streamlit:setComponentValue',{value:{image_id:imageId,boxes},dataType:'json'})}
-function paint(){if(!img.complete||!img.naturalWidth)return;ctx.drawImage(img,0,0,canvas.width,canvas.height);for(const b of boxes){const [x1,y1,x2,y2]=b.xyxy;ctx.strokeStyle='#00ff77';ctx.lineWidth=2;ctx.strokeRect(x1*scale,y1*scale,(x2-x1)*scale,(y2-y1)*scale);ctx.font='14px sans-serif';ctx.fillStyle='#00ff77';ctx.fillText(b.class,x1*scale,Math.max(14,y1*scale-3))}document.getElementById('count').textContent=boxes.length+'개';}
+function emit(){send('streamlit:setComponentValue',{value:{image_id:imageId,revision,boxes},dataType:'json'})}
+function resize(){if(!img.naturalWidth)return;scale=Math.min(1,Math.max(240,window.innerWidth-8)/img.naturalWidth);canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(img.naturalHeight*scale);paint();send('streamlit:setFrameHeight',{height:canvas.height+$('tools').offsetHeight+15})}
+function controls(){const s=$('selection');s.replaceChildren(new Option('선택 없음','-1'));boxes.forEach((b,i)=>s.add(new Option(`${i+1}: ${b.class}${b.confidence!=null?' '+Math.round(b.confidence*100)+'%':''}`,String(i))));s.value=String(selected);if(selected>=0){$('cls').value=boxes[selected].class;['x1','y1','x2','y2'].forEach((k,j)=>$(k).value=boxes[selected].xyxy[j])}$('count').textContent=boxes.length+'개';}
+function paint(){if(!img.complete||!img.naturalWidth)return;ctx.drawImage(img,0,0,canvas.width,canvas.height);boxes.forEach((b,i)=>{const [x1,y1,x2,y2]=b.xyxy;ctx.strokeStyle=i===selected?'#ffdd00':'#00ff77';ctx.lineWidth=i===selected?3:2;ctx.strokeRect(x1*scale,y1*scale,(x2-x1)*scale,(y2-y1)*scale);ctx.font='14px sans-serif';ctx.fillStyle=ctx.strokeStyle;ctx.fillText(`${i+1} ${b.class}`,x1*scale,Math.max(14,y1*scale-3));if(i===selected)for(const [x,y] of [[x1,y1],[x2,y1],[x1,y2],[x2,y2]])ctx.fillRect(x*scale-4,y*scale-4,8,8)});}
 function point(e){const r=canvas.getBoundingClientRect();return [Math.max(0,Math.min(img.naturalWidth,(e.clientX-r.left)/r.width*img.naturalWidth)),Math.max(0,Math.min(img.naturalHeight,(e.clientY-r.top)/r.height*img.naturalHeight))]}
-canvas.onpointerdown=e=>{start=point(e);canvas.setPointerCapture(e.pointerId)};
-canvas.onpointermove=e=>{if(!start)return;paint();const p=point(e);ctx.strokeStyle='#ffcc00';ctx.strokeRect(start[0]*scale,start[1]*scale,(p[0]-start[0])*scale,(p[1]-start[1])*scale)};
-canvas.onpointerup=e=>{if(!start)return;const p=point(e),a=start;start=null;const xyxy=[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.max(a[0],p[0]),Math.max(a[1],p[1])].map(Math.round);if(xyxy[2]>xyxy[0]&&xyxy[3]>xyxy[1])boxes.push({class:document.getElementById('cls').value,xyxy});paint();emit()};
-document.getElementById('undo').onclick=()=>{boxes.pop();paint();emit()};
-document.getElementById('clear').onclick=()=>{boxes=[];paint();emit()};
-window.addEventListener('message',e=>{if(e.data.type!=='streamlit:render')return;const a=e.data.args;if(a.image_id!==imageId){imageId=a.image_id;boxes=JSON.parse(JSON.stringify(a.boxes));img.onload=()=>{scale=Math.min(1,Math.max(240,window.innerWidth-8)/img.naturalWidth);canvas.width=Math.round(img.naturalWidth*scale);canvas.height=Math.round(img.naturalHeight*scale);paint();send('streamlit:setFrameHeight',{height:canvas.height+55})};img.src=a.image;}});
+function snapshot(){history.push(clone(boxes));if(history.length>50)history.shift()}
+function commit(){controls();paint();emit()}
+canvas.onpointerdown=e=>{const p=point(e);start=p;drag=null;canvas.setPointerCapture(e.pointerId);if($('mode').value==='add')return;let corner=-1;if(selected>=0){const b=boxes[selected].xyxy;corner=[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]],[b[2],b[3]]].findIndex(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<10/scale)}if(corner<0){const hits=boxes.map((b,i)=>({b,i})).filter(({b})=>p[0]>=b.xyxy[0]&&p[0]<=b.xyxy[2]&&p[1]>=b.xyxy[1]&&p[1]<=b.xyxy[3]).sort((a,b)=>(a.b.xyxy[2]-a.b.xyxy[0])*(a.b.xyxy[3]-a.b.xyxy[1])-(b.b.xyxy[2]-b.b.xyxy[0])*(b.b.xyxy[3]-b.b.xyxy[1]));selected=hits.length?hits[0].i:-1}if(selected>=0){snapshot();drag={box:clone(boxes[selected]),corner}}controls();paint()};
+canvas.onpointermove=e=>{if(!start)return;const p=point(e);if($('mode').value==='add'){paint();ctx.strokeStyle='#ffcc00';ctx.strokeRect(start[0]*scale,start[1]*scale,(p[0]-start[0])*scale,(p[1]-start[1])*scale);return}if(!drag)return;let b=drag.box.xyxy.slice();if(drag.corner>=0){b[drag.corner%2===0?0:2]=p[0];b[drag.corner<2?1:3]=p[1];b=[Math.min(b[0],b[2]),Math.min(b[1],b[3]),Math.max(b[0],b[2]),Math.max(b[1],b[3])]}else{const dx=Math.max(-b[0],Math.min(img.naturalWidth-b[2],p[0]-start[0])),dy=Math.max(-b[1],Math.min(img.naturalHeight-b[3],p[1]-start[1]));b=[b[0]+dx,b[1]+dy,b[2]+dx,b[3]+dy]}boxes[selected]={class:drag.box.class,xyxy:b.map(Math.round)};paint()};
+canvas.onpointerup=e=>{if(!start)return;if($('mode').value==='add'){const p=point(e),a=start,xyxy=[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.max(a[0],p[0]),Math.max(a[1],p[1])].map(Math.round);if(xyxy[2]>xyxy[0]&&xyxy[3]>xyxy[1]){snapshot();boxes.push({class:$('cls').value,xyxy});selected=boxes.length-1}}else if(drag){const b=boxes[selected].xyxy;if(b[2]<=b[0]||b[3]<=b[1])boxes[selected]=drag.box}start=null;drag=null;commit()};
+$('selection').onchange=()=>{selected=Number($('selection').value);controls();paint()};
+$('applyclass').onclick=()=>{if(selected<0)return;snapshot();boxes[selected].class=$('cls').value;delete boxes[selected].confidence;commit()};
+$('applycoords').onclick=()=>{if(selected<0)return;const b=['x1','y1','x2','y2'].map(k=>Number($(k).value));if(!b.every(Number.isFinite)||!(b[0]>=0&&b[1]>=0&&b[2]>b[0]&&b[3]>b[1]&&b[2]<=img.naturalWidth&&b[3]<=img.naturalHeight))return;snapshot();boxes[selected].xyxy=b;delete boxes[selected].confidence;commit()};
+$('delete').onclick=()=>{if(selected<0)return;snapshot();boxes.splice(selected,1);selected=-1;commit()};
+$('undo').onclick=()=>{if(!history.length)return;boxes=history.pop();selected=-1;commit()};
+$('clear').onclick=()=>{snapshot();boxes=[];selected=-1;commit()};
+window.addEventListener('resize',resize);
+window.addEventListener('message',e=>{if(e.data.type!=='streamlit:render')return;const a=e.data.args;if(a.image_id!==imageId||a.revision!==revision){imageId=a.image_id;revision=a.revision;boxes=clone(a.boxes);selected=-1;history=[];img.onload=()=>{controls();resize()};img.src=a.image;}});
 send('streamlit:componentReady',{apiVersion:1});send('streamlit:setFrameHeight',{height:500});
 </script></html>
