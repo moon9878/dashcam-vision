@@ -1,11 +1,11 @@
-"""Streamlit tab: original vs balanced vs night, same frame, same YOLO conditions."""
+"""Streamlit tab: original vs enhanced paths (balanced/night, optional fast_*), same frame, same YOLO conditions."""
 
 from __future__ import annotations
 
 import atexit
-import hashlib
 import datetime as dt
 import tempfile
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
@@ -13,7 +13,9 @@ import cv2
 import streamlit as st
 
 from .compare import (
+    ALL_PATHS,
     PATH_LABELS,
+    PATH_ORDER,
     CompareVideoWriter,
     ComparisonSummary,
     DetectionSettings,
@@ -63,8 +65,11 @@ def _rgb(img):
 
 def _show_trio(fc, container=None) -> None:
     target = container or st
-    cols = target.columns(len(fc.paths))
-    for col, (name, pr) in zip(cols, fc.paths.items()):
+    items = list(fc.paths.items())
+    cols = []
+    for i in range(0, len(items), 3):  # at most three panels per row
+        cols.extend(target.columns(3)[: len(items) - i if len(items) - i < 3 else 3])
+    for col, (name, pr) in zip(cols, items):
         total = sum(pr.counts.values())
         col.image(
             _rgb(pr.annotated),
@@ -98,7 +103,9 @@ def _choose_video() -> tuple[Path, str] | None:
     upload = st.file_uploader("영상 업로드 (대용량은 로컬 샘플 선택이 더 빠릅니다)", type=["mp4", "avi", "mov", "mkv", "webm"], key="cmp_upload")
     if upload is None:
         return None
-    key = (upload.name, upload.size, hashlib.blake2b(upload.getbuffer(), digest_size=16).hexdigest())
+    # file_id is new for every upload, so a different file with the same name/size is still detected
+    # without hashing the whole (possibly GB-sized) upload on every rerun.
+    key = (upload.name, upload.size, upload.file_id)
     if st.session_state.get("cmp_upload_key") != key:
         old = st.session_state.get("cmp_upload_path")
         if old:
@@ -114,7 +121,7 @@ def _choose_video() -> tuple[Path, str] | None:
 
 def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
     st.markdown(
-        "같은 원본 프레임에 **원본 · 기본 개선 · 야간 개선**을 적용하고, **같은 모델·입력 크기·신뢰도·장치**로 탐지해 나란히 비교합니다. "
+        "같은 원본 프레임에 **원본 · 기본 개선 · 야간 개선**(선택: 고속 개선)을 적용하고, **같은 모델·입력 크기·신뢰도·장치**로 탐지해 나란히 비교합니다. "
         "모델 학습은 하지 않습니다."
     )
     st.warning(
@@ -164,9 +171,21 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
         f"초기 준비(1회): 모델 로드 {detector.load_seconds:.2f} s + 워밍업(imgsz={imgsz}) {warm[imgsz]:.2f} s. "
         "아래 프레임별 시간에는 포함되지 않습니다."
     )
-    configs = preprocessors()
+    selected = st.multiselect(
+        "비교 경로 (원본은 항상 포함)",
+        [p for p in ALL_PATHS if p != "original"],
+        default=[p for p in PATH_ORDER if p != "original"],
+        format_func=PATH_LABELS.get,
+        key="cmp_paths",
+        help="기본은 원본·balanced·night입니다. fast_* 는 NLM 대신 양방향 필터(bilateral)를 쓰는 별도 후보 알고리즘이며, "
+             "속도가 빨라도 품질이 같다는 뜻이 아닙니다.",
+    )
+    names = ["original"] + [p for p in ALL_PATHS if p in selected]
+    configs = preprocessors(names)
+    if any(p.startswith("fast_") for p in names):
+        st.caption("fast_* 경로는 bilateral 필터 기반의 별도 알고리즘입니다. 기존 NLM(balanced/night)과 결과가 다르며, 속도만 비교하는 것이 아니라 결과 차이도 함께 확인하세요.")
     context = (str(video_path.resolve()), stat.st_size, stat.st_mtime_ns,
-               settings.model, settings.device, settings.imgsz, settings.confidence)
+               settings.model, settings.device, settings.imgsz, settings.confidence, tuple(names))
     reset_changed_context(st.session_state, "cmp_context", context,
                           ("cmp_preview_result", "cmp_result", "cmp_est_ms"))
 
@@ -175,7 +194,7 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
     reset_changed_context(st.session_state, "cmp_preview_context", (context, frame_index),
                           ("cmp_preview_result",))
     st.caption(f"선택한 프레임의 시각: {timeline.timestamps_ms[frame_index] / 1000:.3f} s")
-    if st.button("이 프레임으로 세 경로 비교", key="cmp_preview"):
+    if st.button(f"이 프레임으로 {len(names)}개 경로 비교", key="cmp_preview"):
         try:
             with st.spinner("미리보기 처리 중..."):
                 ts, frame = read_frame_at(video_path, timeline, frame_index)
@@ -185,7 +204,7 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
             st.error(f"미리보기에 실패했습니다: {exc}")
     fc = st.session_state.get("cmp_preview_result")
     if fc is not None:
-        st.caption(f"프레임 {fc.index} · {fc.timestamp_ms / 1000:.3f} s · 입력 해시 {fc.input_hash} (세 경로가 동일한 입력을 받았음을 확인)")
+        st.caption(f"프레임 {fc.index} · {fc.timestamp_ms / 1000:.3f} s · 입력 해시 {fc.input_hash} (모든 경로가 동일한 입력을 받았음을 확인)")
         _show_trio(fc)
         st.session_state["cmp_est_ms"] = sum(v.preprocess_ms + v.detect_ms for v in fc.paths.values())
 
@@ -254,7 +273,9 @@ def _run(video_path, display_name, timeline, detector, settings, configs, start,
                         "avg_fps": round(timeline.avg_fps, 3), "nominal_fps": timeline.nominal_fps,
                         "container_frame_count": timeline.container_frame_count, "is_vfr": timeline.is_vfr},
             run_meta={"start_frame": start, "stride": stride, "frames_processed": summary.frames,
-                      "paths": list(configs), "timestamp_note": "timestamp_ms = decoded frame presentation time (not index/fps)",
+                      "paths": list(configs),
+                      "enhancement_configs": {n: (asdict(c) if c is not None else None) for n, c in configs.items()},
+                      "timestamp_note": "timestamp_ms = decoded frame presentation time (not index/fps)",
                       "video_saved": bool(video_out), "created": stamp},
             detector_info={**detector.describe(), "warmup_for_imgsz_seconds": round(warm_s, 3)},
             summary=summary,

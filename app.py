@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import tempfile
-import hashlib
 from pathlib import Path
 
 import cv2
@@ -76,8 +75,8 @@ with video_tab:
     if video_file is not None:
         suffix = Path(video_file.name).suffix or ".mp4"
         # Persist the upload once per file so reruns don't rewrite it.
-        upload_key = (video_file.name, video_file.size,
-                      hashlib.blake2b(video_file.getbuffer(), digest_size=16).hexdigest())
+        # file_id changes for every new upload; avoids re-hashing a large upload on each rerun
+        upload_key = (video_file.name, video_file.size, video_file.file_id)
         if st.session_state.get("video_name") != upload_key:
             old = st.session_state.get("video_path")
             if old:

@@ -30,8 +30,15 @@ from .detector import DEFAULT_IMGSZ, PretrainedDetector, synchronize
 from .enhancement import PRESETS, EnhancementConfig, enhance_frame
 from .video import Timeline, iter_timed_frames
 
-PATH_ORDER = ("original", "balanced", "night")
-PATH_LABELS = {"original": "원본", "balanced": "기본 개선 (balanced)", "night": "야간 개선 (night)"}
+PATH_ORDER = ("original", "balanced", "night")  # default comparison
+ALL_PATHS = ("original", "balanced", "night", "fast_balanced", "fast_night")  # selectable in the UI
+PATH_LABELS = {
+    "original": "원본",
+    "balanced": "기본 개선 (balanced)",
+    "night": "야간 개선 (night)",
+    "fast_balanced": "고속 기본 (fast_balanced)",
+    "fast_night": "고속 야간 (fast_night)",
+}
 VIDEO_SUFFIXES = {".mkv", ".mp4", ".avi", ".mov", ".webm"}
 
 
@@ -115,7 +122,11 @@ def compare_frame(
     shared.setflags(write=False)  # a path that mutates the shared input fails loudly
     names = detector.model.names
     results: dict[str, PathResult] = {}
-    for name, cfg in configs.items():
+    # Rotate the execution order per frame so no path always runs first (cache warm-up bias);
+    # results are returned in the canonical order given by ``configs``.
+    order = list(configs.items())
+    shift = index % len(order) if order else 0
+    for name, cfg in order[shift:] + order[:shift]:
         t0 = time.perf_counter()
         processed = shared if cfg is None else enhance_frame(shared, cfg)
         pre_ms = (time.perf_counter() - t0) * 1000.0
@@ -137,6 +148,7 @@ def compare_frame(
         )
     if _frame_hash(shared) != before or _frame_hash(frame) != before:
         raise RuntimeError("비교 경로가 공유 입력 프레임을 변경했습니다.")
+    results = {name: results[name] for name in configs}
     return FrameComparison(index=index, timestamp_ms=timestamp_ms, input_hash=before, paths=results)
 
 
@@ -270,7 +282,11 @@ def save_report(
 
 # --------------------------------------------------------------------------- video export
 def compose_panels(fc: FrameComparison, panel_width: int = 640) -> np.ndarray:
-    """Side-by-side annotated frames with a label bar; dimensions are even for mp4."""
+    """Side-by-side annotated frames with a label bar; dimensions are even for mp4.
+
+    With more than three paths the panels shrink so the canvas stays at most ~1920 px wide.
+    """
+    panel_width = min(panel_width, max(2, (1920 // max(len(fc.paths), 1)) // 2 * 2))
     panels = []
     for name, pr in fc.paths.items():
         img = pr.annotated

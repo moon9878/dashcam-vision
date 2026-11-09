@@ -71,6 +71,15 @@ class CompareFrameTests(unittest.TestCase):
         self.assertEqual(det.seen[1].shape, self.frame.shape)
         self.assertEqual(fc.timestamp_ms, 1234.0)
 
+    def test_execution_order_rotates_but_result_order_is_canonical(self):
+        det0, det1 = FakeDetector(), FakeDetector()
+        fc0 = compare_frame(self.frame, det0, self.settings, preprocessors(), index=0)
+        fc1 = compare_frame(self.frame, det1, self.settings, preprocessors(), index=1)
+        self.assertEqual(list(fc0.paths), list(fc1.paths))  # display order unchanged
+        np.testing.assert_array_equal(det0.seen[0], self.frame)  # index 0: original runs first
+        self.assertFalse(np.array_equal(det1.seen[0], self.frame))  # index 1: an enhanced path runs first
+        self.assertEqual(fc0.input_hash, fc1.input_hash)
+
     def test_input_frame_is_not_modified(self):
         before = self.frame.copy()
         compare_frame(self.frame, FakeDetector(), self.settings, preprocessors())
@@ -93,6 +102,37 @@ class CompareFrameTests(unittest.TestCase):
         self.assertEqual(summary.frames, 3)
         self.assertIsNotNone(stats["first_ms"])
         self.assertIsNotNone(stats["steady_mean_ms"])
+
+
+class FastPathTests(unittest.TestCase):
+    def test_all_five_paths_available_and_default_unchanged(self):
+        from dashcam_cv.compare import ALL_PATHS, PATH_LABELS, PATH_ORDER
+        self.assertEqual(PATH_ORDER, ("original", "balanced", "night"))
+        cfgs = preprocessors(ALL_PATHS)
+        self.assertEqual(list(cfgs), list(ALL_PATHS))
+        self.assertIsNone(cfgs["original"])
+        self.assertEqual(cfgs["fast_balanced"].denoise_method, "bilateral")
+        self.assertEqual(cfgs["balanced"].denoise_method, "nlm")
+        self.assertTrue(all(p in PATH_LABELS for p in ALL_PATHS))
+        with self.assertRaises(ValueError):
+            preprocessors(("original", "no_such_preset"))
+
+    def test_fast_paths_share_the_same_input_and_settings(self):
+        from dashcam_cv.compare import ALL_PATHS
+        frame = np.random.default_rng(1).integers(0, 255, (96, 128, 3), dtype=np.uint8)
+        det = FakeDetector()
+        fc = compare_frame(frame, det, DetectionSettings("fake.pt", "cpu", 640, 0.3), preprocessors(ALL_PATHS))
+        self.assertEqual(len(fc.paths), 5)
+        self.assertEqual(set(det.calls), {(0.3, 640)})
+        np.testing.assert_array_equal(det.seen[0], frame)
+
+    def test_composite_width_stays_bounded_with_five_panels(self):
+        from dashcam_cv.compare import ALL_PATHS, compose_panels
+        fc = compare_frame(np.zeros((360, 640, 3), np.uint8), FakeDetector(), DetectionSettings("fake.pt", "cpu"), preprocessors(ALL_PATHS))
+        canvas = compose_panels(fc)
+        self.assertLessEqual(canvas.shape[1], 1920)
+        self.assertEqual(canvas.shape[0] % 2, 0)
+        self.assertEqual(canvas.shape[1] % 2, 0)
 
 
 class LocalSampleTests(unittest.TestCase):
