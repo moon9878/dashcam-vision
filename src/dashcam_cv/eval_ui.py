@@ -193,6 +193,8 @@ def _show_report(report: dict, folder: Path, images: list[dict]) -> None:
         st.warning(report["scope_warning"])
     if report.get("reference_warning"):
         st.error(report["reference_warning"])
+    if report.get("protocol_warning"):
+        st.warning(report["protocol_warning"])
     if report["status"] != "completed":
         st.error(f"상태: {report['status']} — {report.get('error')} (완료 {report['frames_completed']}/{report['frames_planned']}장)")
     st.caption(report["claim_limits"])

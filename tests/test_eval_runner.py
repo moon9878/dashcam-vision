@@ -271,6 +271,22 @@ class RunRecordingTests(unittest.TestCase):
             (root / "images" / "vidA_000000.png").write_bytes(cv2.imencode(".png", np.full((48, 64, 3), 7, np.uint8))[1].tobytes())
             self.assertTrue(any("이미지" in r for r in eval_runner.staleness(rep, root)))
 
+    def test_label_protocol_is_recorded_and_legacy_frames_are_flagged_in_reports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_dataset(Path(tmp) / "d", FRAMES[:1])  # human frame saved before the all-visible rule existed
+            rep = json.loads((run(root, eval_runner.PRELIM_HUMAN) / "evaluation.json").read_text(encoding="utf-8"))
+            self.assertEqual(rep["selection"]["label_protocol"], {"legacy": 1})
+            self.assertIn("재확인", rep["protocol_warning"])
+            self.assertEqual(rep["label_protocol"]["current_rule"], store.LABEL_PROTOCOL)
+            item = store.load(root)["images"][0]
+            store.save_frame(root, item["id"], item["boxes"], expected_revision=store.record_revision(item), allow_human_overwrite=True)
+            saved = store.load(root)["images"][0]
+            self.assertEqual((saved["label_protocol"], store.protocol_status(saved)), (store.LABEL_PROTOCOL, "current"))
+            rep2 = json.loads((run(root, eval_runner.PRELIM_HUMAN) / "evaluation.json").read_text(encoding="utf-8"))
+            self.assertEqual(rep2["selection"]["label_protocol"], {"current": 1})
+            self.assertIsNone(rep2["protocol_warning"])
+        self.assertEqual(store.protocol_status({"reviewed": False}), "n/a")
+
     def test_each_run_gets_a_new_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_dataset(Path(tmp) / "d", FRAMES[:1])

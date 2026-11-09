@@ -90,6 +90,7 @@ def selection_summary(images: list[dict], selected: list[dict], excluded: list[d
         "by_label_source": {"human": src.get("human", 0), "ai_reference": src.get("ai_reference", 0)},
         "label_source_ratio": {"human": src.get("human", 0) / n if n else None, "ai_reference": src.get("ai_reference", 0) / n if n else None},
         "annotation_methods": dict(Counter(i.get("annotation_method") or "legacy_unrecorded" for i in selected)),
+        "label_protocol": dict(Counter(store.protocol_status(i) for i in selected)),  # current = all-visible rule, legacy = earlier rule
     }
 
 
@@ -234,6 +235,10 @@ def run_evaluation(
                               "이 라벨은 YOLO 제안을 AI가 수정해 만든 것이라 YOLO 결과(특히 원본 경로)에 유리하게 치우칠 수 있어, 경로 간 비교가 독립적이지 않습니다.")
                              if summary["by_label_source"]["ai_reference"] else None,
         "selection": summary,
+        "label_protocol": {"current_rule": store.LABEL_PROTOCOL, "rule_text": store.LABEL_PROTOCOL_TEXT},
+        "protocol_warning": (f"{summary['label_protocol']['legacy']}장은 '보이는 모든 대상 라벨링' 기준이 정해지기 전에 확인된 프레임입니다. "
+                             "먼 작은 객체가 라벨링되지 않았을 수 있어 FP가 과대 집계될 수 있습니다. 재확인 후 다시 평가하세요.")
+                            if summary["label_protocol"].get("legacy") else None,
         "ground_truth": {"annotations_sha256": provenance.file_sha256(dataset / "annotations.json"),
                          "subset_sha256": subset_fingerprint(selected),
                          "image_sha256": {i["id"]: i["image_sha256"] for i in selected},

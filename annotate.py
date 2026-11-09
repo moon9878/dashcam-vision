@@ -26,6 +26,7 @@ annotation_path = dataset / "annotations.json"
 
 st.set_page_config(page_title="블랙박스 정답 확인", layout="wide")
 st.title("평가용 정답 박스 확인")
+st.info(f"**라벨링 기준:** {store.LABEL_PROTOCOL_TEXT}. 가려진 객체는 보이는 범위에 표시합니다. 모든 프레임에 같은 기준을 적용하세요.")
 
 if not annotation_path.is_file():
     st.error(f"평가 이미지가 준비되지 않았습니다: {annotation_path}\n\n먼저 `python -m scripts.prepare_evaluation` 을 실행하거나 `--dataset` 경로를 확인하세요.")
@@ -71,6 +72,8 @@ with st.sidebar:
     m1.metric("사용자 확인", c[store.HUMAN])
     m2.metric("AI 참고", c[store.AI_REFERENCE])
     m3.metric("미확인", c[store.UNCONFIRMED])
+    new_rule = sum(1 for i in images if store.label_state(i) == store.HUMAN and store.protocol_status(i) == "current")
+    st.caption(f"새 기준(모든 대상 라벨링)으로 확인: {new_rule}/{c[store.HUMAN]}장 (사용자 확인 중)")
     st.caption("AI 참고 라벨은 사람이 확인한 정답이 아닙니다. 미확인 프레임은 자동 승인되거나 평가에서 조용히 제외되지 않습니다.")
     flt = st.radio("보기 필터", list(store.FILTERS), key="flt", index=0)
     st.divider()
@@ -111,6 +114,8 @@ if ss.get("_flash"):
 badge = {store.HUMAN: "green", store.AI_REFERENCE: "orange", store.UNCONFIRMED: "red"}[state]
 st.markdown(f"### :{badge}[{store.STATE_ICONS[state]} {store.STATE_LABELS[state]}] &nbsp; `{item_id}`")
 st.caption(f"작성 출처: {store.provenance_text(item)}")
+if store.protocol_status(item) == "legacy":
+    st.warning("이 프레임은 **‘보이는 모든 대상 라벨링’ 기준이 정해지기 전**에 확인·작성되었습니다. 먼 작은 객체가 빠져 있을 수 있으니 확대해서 다시 확인하고 저장하세요.")
 if item.get("review_notes"):
     (st.warning if state != store.HUMAN else st.info)(f"**AI 검토 사유:** {item['review_notes']}")
 elif state == store.UNCONFIRMED:
@@ -151,14 +156,17 @@ if draft.get("restored"):
     st.info(f"이전에 저장하지 않고 이동한 편집 초안을 복원했습니다 ({draft['restored']}). 초안은 정답으로 확정되지 않았습니다.")
 
 auto = st.checkbox("빈 프레임이면 선택 시 YOLO 박스 자동 제안", value=True, key="auto_proposal")
-confidence = st.slider("자동 제안 신뢰도", 0.05, 0.95, 0.25, 0.05, key="proposal_conf")
+p1, p2 = st.columns(2)
+confidence = p1.slider("자동 제안 신뢰도 (낮을수록 작은 객체를 더 제안)", 0.05, 0.95, 0.15, 0.05, key="proposal_conf")
+proposal_imgsz = p2.selectbox("자동 제안 입력 크기 (클수록 작은 객체에 유리)", [640, 960, 1280], index=2, key="proposal_imgsz")
+st.caption("‘모든 대상 라벨링’ 기준에서는 제안을 넉넉하게 받은 뒤 **틀린 박스를 지우는 쪽**이 빠릅니다. 제안이 없는 작은 객체도 직접 추가해야 합니다.")
 replace = st.checkbox("현재 박스를 새 자동 제안으로 바꾸기", key=f"replace_{key}")
 regenerate = st.button("YOLO 제안 다시 생성", disabled=bool(draft["boxes"] or item["reviewed"]) and not replace)
 initial = auto and not item["reviewed"] and not draft["boxes"] and draft["origin"] == "record"
 if initial or (regenerate and (not (draft["boxes"] or item["reviewed"]) or replace)):
     try:
         with st.spinner("현재 프레임의 객체를 자동 탐지하는 중입니다…"):
-            proposal = suggest_boxes(path, load_proposer(args.model), confidence)
+            proposal = suggest_boxes(path, load_proposer(args.model), confidence, proposal_imgsz)
         proposal["revision"] = draft["revision"] + 1
         drafts_state[key] = draft = proposal
     except (ValueError, RuntimeError, OSError) as exc:

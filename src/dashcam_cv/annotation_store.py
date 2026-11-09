@@ -37,6 +37,19 @@ FILTERS = {
 }
 
 
+# Labeling rule decided by the user: label EVERY visible target object, including small distant ones.
+# Records saved before this rule existed carry no ``label_protocol`` and are flagged for re-check.
+LABEL_PROTOCOL = "all_visible_v1"
+LABEL_PROTOCOL_TEXT = "보이는 모든 대상(car/bus/truck/person/bicycle/motorcycle)을 크기와 거리에 상관없이 라벨링"
+
+
+def protocol_status(item: dict) -> str:
+    """'current' (saved under the all-visible rule), 'legacy' (earlier, laxer rule) or 'n/a' (not confirmed yet)."""
+    if not item.get("reviewed"):
+        return "n/a"
+    return "current" if item.get("label_protocol") == LABEL_PROTOCOL else "legacy"
+
+
 class SaveConflict(RuntimeError):
     """The frame on disk changed after the screen loaded it."""
 
@@ -81,7 +94,7 @@ def counts(images: list[dict]) -> dict[str, int]:
 
 def record_revision(item: dict) -> str:
     """Fingerprint of everything a save may change; used for conflict detection."""
-    payload = {k: item.get(k) for k in ("boxes", "reviewed", "review_status", "annotation_method", "human_verified")}
+    payload = {k: item.get(k) for k in ("boxes", "reviewed", "review_status", "annotation_method", "human_verified", "label_protocol")}
     return hashlib.blake2b(json.dumps(payload, sort_keys=True).encode(), digest_size=8).hexdigest()
 
 
@@ -219,6 +232,7 @@ def save_frame(
             record["annotation_method"] = "model_assisted_human_review"
         else:
             record["annotation_method"] = "manual_review"
+        record["label_protocol"] = LABEL_PROTOCOL
         record["last_saved_utc"] = _now()
         _atomic_write_json(annotation_path, latest)
     return record, saved_backup
