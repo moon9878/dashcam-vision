@@ -5,7 +5,8 @@ Windows 데스크톱(RTX 4060 Ti/CUDA)과 Apple Silicon Mac(MPS)에서 같은 �
 ## 현재 구조
 
 ```text
-app.py                       Streamlit 이미지 데모
+app.py                       Streamlit 데모 (이미지 / 영상 탭)
+src/dashcam_cv/video.py      영상 프레임별 탐지·결과 영상 저장·요약
 src/dashcam_cv/device.py     CUDA → MPS → CPU 자동 선택
 src/dashcam_cv/enhancement.py OpenCV 화질 개선
 src/dashcam_cv/detector.py   사전학습 YOLO 추론 전용 래퍼
