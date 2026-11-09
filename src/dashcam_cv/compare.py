@@ -113,6 +113,7 @@ def compare_frame(
     *,
     index: int = 0,
     timestamp_ms: float = 0.0,
+    sequence_index: int | None = None,
 ) -> FrameComparison:
     """Run every path on the identical frame. Raises if a path changed the shared input."""
     if (settings.model, settings.device) != (detector.model_name, str(detector.device)):
@@ -125,7 +126,7 @@ def compare_frame(
     # Rotate the execution order per frame so no path always runs first (cache warm-up bias);
     # results are returned in the canonical order given by ``configs``.
     order = list(configs.items())
-    shift = index % len(order) if order else 0
+    shift = (index if sequence_index is None else sequence_index) % len(order) if order else 0
     for name, cfg in order[shift:] + order[:shift]:
         t0 = time.perf_counter()
         processed = shared if cfg is None else enhance_frame(shared, cfg)
@@ -163,8 +164,8 @@ def iter_comparison(
     stride: int = 1,
     max_frames: int | None = None,
 ) -> Iterator[FrameComparison]:
-    for index, ts, frame in iter_timed_frames(video_path, timeline, start=start, stride=stride, max_frames=max_frames):
-        yield compare_frame(frame, detector, settings, configs, index=index, timestamp_ms=ts)
+    for sequence_index, (index, ts, frame) in enumerate(iter_timed_frames(video_path, timeline, start=start, stride=stride, max_frames=max_frames)):
+        yield compare_frame(frame, detector, settings, configs, index=index, timestamp_ms=ts, sequence_index=sequence_index)
 
 
 # --------------------------------------------------------------------------- summary

@@ -103,11 +103,8 @@ def run_batch(args, detector=None) -> Path:
                         compare_frame(frame, detector, settings, configs, index=index, timestamp_ms=ts)
                         synchronize(detector.device)
                         warm_seconds = time.perf_counter() - t0
-                    order = list(configs)
-                    shift = summary.frames % len(order)
-                    rotated = order[shift:] + order[:shift]
-                    fc = compare_frame(frame, detector, settings, {n: configs[n] for n in rotated}, index=index, timestamp_ms=ts)
-                    fc.paths = {n: fc.paths[n] for n in configs}
+                    fc = compare_frame(frame, detector, settings, configs, index=index,
+                                       timestamp_ms=ts, sequence_index=summary.frames)
                     summary.add(fc, keep_boxes=True)
                     if args.save_previews:
                         # Preview-only resizing; detection/enhancement receive native frames.
