@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import hashlib
 import datetime as dt
 import tempfile
 from pathlib import Path
@@ -32,6 +33,14 @@ SAMPLES_DIR = PROJECT_ROOT / "data" / "input" / "web_samples"
 OUTPUT_DIR = PROJECT_ROOT / "data" / "output" / "compare"
 IMGSZ_CHOICES = [320, 480, 640, 960]
 _TEMP_FILES: set[str] = set()
+
+
+def reset_changed_context(state, key, context, result_keys):
+    """Invalidate derived results when their input or settings change."""
+    if state.get(key) != context:
+        for result_key in result_keys:
+            state.pop(result_key, None)
+        state[key] = context
 
 
 def _cleanup_temp() -> None:
@@ -89,7 +98,7 @@ def _choose_video() -> tuple[Path, str] | None:
     upload = st.file_uploader("영상 업로드 (대용량은 로컬 샘플 선택이 더 빠릅니다)", type=["mp4", "avi", "mov", "mkv", "webm"], key="cmp_upload")
     if upload is None:
         return None
-    key = (upload.name, upload.size)
+    key = (upload.name, upload.size, hashlib.blake2b(upload.getbuffer(), digest_size=16).hexdigest())
     if st.session_state.get("cmp_upload_key") != key:
         old = st.session_state.get("cmp_upload_path")
         if old:
@@ -156,9 +165,15 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
         "아래 프레임별 시간에는 포함되지 않습니다."
     )
     configs = preprocessors()
+    context = (str(video_path.resolve()), stat.st_size, stat.st_mtime_ns,
+               settings.model, settings.device, settings.imgsz, settings.confidence)
+    reset_changed_context(st.session_state, "cmp_context", context,
+                          ("cmp_preview_result", "cmp_result", "cmp_est_ms"))
 
     st.subheader("2. 단일 프레임 미리보기")
     frame_index = st.slider("프레임 번호 (디코딩 순서)", 0, n - 1, min(n // 2, n - 1), key="cmp_frame")
+    reset_changed_context(st.session_state, "cmp_preview_context", (context, frame_index),
+                          ("cmp_preview_result",))
     st.caption(f"선택한 프레임의 시각: {timeline.timestamps_ms[frame_index] / 1000:.3f} s")
     if st.button("이 프레임으로 세 경로 비교", key="cmp_preview"):
         try:
@@ -181,19 +196,23 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
     available = (n - int(start) + int(stride) - 1) // int(stride)
     max_frames = r3.number_input("처리할 최대 프레임 수", 1, max(available, 1), min(10, max(available, 1)), key="cmp_max")
     to_process = min(int(max_frames), available)
+    reset_changed_context(st.session_state, "cmp_run_context", (context, int(start), int(stride), to_process),
+                          ("cmp_result",))
     est = st.session_state.get("cmp_est_ms")
     if est:
         st.info(f"{to_process}장 처리 예상 시간: 약 {to_process * est / 1000 / 60:.1f}분 (미리보기 1장 측정치 기준; 화질 개선은 CPU 연산이라 해상도가 클수록 오래 걸립니다)")
     else:
         st.caption("미리보기를 먼저 실행하면 예상 소요 시간을 보여줍니다.")
     o1, o2 = st.columns(2)
-    save_video = o1.checkbox("비교 영상(mp4) 저장", value=not timeline.is_vfr, disabled=timeline.is_vfr, key=f"cmp_save_video_{int(timeline.is_vfr)}",
-                             help="VFR 영상은 시간 보존이 구현되지 않아 저장할 수 없습니다." if timeline.is_vfr else None)
+    export_allowed = not timeline.is_vfr and timeline.timestamps_reliable
+    save_video = o1.checkbox("비교 영상(mp4) 저장", value=export_allowed, disabled=not export_allowed,
+                             key=f"cmp_save_video_{int(export_allowed)}",
+                             help="VFR 또는 타임스탬프가 불확실한 영상은 시간 보존을 보장할 수 없어 저장을 제한합니다." if not export_allowed else None)
     keep_boxes = o2.checkbox("JSON에 박스 좌표 포함", value=True, key="cmp_boxes")
 
     if st.button("구간 비교 실행", type="primary", key="cmp_run"):
         _run(video_path, display_name, timeline, detector, settings, configs, int(start), int(stride), to_process,
-             save_video and not timeline.is_vfr, keep_boxes, warm[imgsz])
+             save_video and export_allowed, keep_boxes, warm[imgsz])
 
     _show_results()
 

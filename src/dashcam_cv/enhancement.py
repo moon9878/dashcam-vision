@@ -14,8 +14,11 @@ class EnhancementConfig:
     clahe_clip: float = 2.0
     gamma: float = 1.0
     blend: float = 1.0
+    denoise_method: str = "nlm"
 
     def __post_init__(self):
+        if self.denoise_method not in {"nlm", "bilateral"}:
+            raise ValueError("denoise_method must be nlm or bilateral")
         limits = {"denoise_strength": (0, 20), "clahe_clip": (0, 10),
                   "gamma": (0.1, 5), "blend": (0, 1)}
         for name, (low, high) in limits.items():
@@ -29,6 +32,8 @@ PRESETS = {
     "night": EnhancementConfig(4, 1.5, 1.4),
     "light": EnhancementConfig(0, 1.5, 1, 0.6),
     "off": EnhancementConfig(0, 0, 1, 0),
+    "fast_balanced": EnhancementConfig(denoise_method="bilateral"),
+    "fast_night": EnhancementConfig(4, 1.5, 1.4, denoise_method="bilateral"),
 }
 
 
@@ -41,14 +46,20 @@ def enhance_frame(frame_bgr: np.ndarray, config: EnhancementConfig | None = None
     if cfg.blend == 0:
         return frame_bgr.copy()
 
-    denoised = (cv2.fastNlMeansDenoisingColored(frame_bgr, None, cfg.denoise_strength,
-                cfg.denoise_strength, 7, 21) if cfg.denoise_strength else frame_bgr.copy())
-    lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
-    lightness, channel_a, channel_b = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=max(cfg.clahe_clip, 0.01), tileGridSize=(8, 8))
-    enhanced_lightness = clahe.apply(lightness) if cfg.clahe_clip else lightness
-    enhanced_lab = cv2.merge((enhanced_lightness, channel_a, channel_b))
-    result = cv2.cvtColor(enhanced_lab, cv2.COLOR_LAB2BGR) if cfg.clahe_clip else denoised
+    if not cfg.denoise_strength:
+        denoised = frame_bgr.copy()
+    elif cfg.denoise_method == "bilateral":
+        # Alternative algorithm, not an approximation claimed equivalent to NLM.
+        denoised = cv2.bilateralFilter(frame_bgr, 5, cfg.denoise_strength * 5, 5)
+    else:
+        denoised = cv2.fastNlMeansDenoisingColored(frame_bgr, None, cfg.denoise_strength,
+                                                cfg.denoise_strength, 7, 21)
+    if cfg.clahe_clip:
+        lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
+        lab[:, :, 0] = cv2.createCLAHE(cfg.clahe_clip, (8, 8)).apply(lab[:, :, 0])
+        result = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+    else:
+        result = denoised
     if cfg.gamma != 1:
         lut = np.round((np.arange(256) / 255.0) ** (1 / cfg.gamma) * 255).astype(np.uint8)
         result = cv2.LUT(result, lut)

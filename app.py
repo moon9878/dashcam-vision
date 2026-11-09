@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import hashlib
 from pathlib import Path
 
 import cv2
@@ -11,7 +12,7 @@ from dashcam_cv.compare_ui import render_compare_tab
 from dashcam_cv.detector import PretrainedDetector
 from dashcam_cv.device import device_summary
 from dashcam_cv.enhancement import enhance_frame
-from dashcam_cv.video import RunningSummary, detect_video, probe_video
+from dashcam_cv.video import RunningSummary, detect_video, probe_video, scan_timeline
 
 
 st.set_page_config(page_title="블랙박스 화질 개선 + 객체 탐지", layout="wide")
@@ -59,6 +60,11 @@ with image_tab:
                     st.image(cv2.cvtColor(plotted, cv2.COLOR_BGR2RGB), caption="탐지 결과")
 
 # ---------------------------------------------------------------- video
+@st.cache_data(show_spinner=False)
+def cached_timeline(path, size, mtime_ns):
+    return scan_timeline(path)
+
+
 with video_tab:
     video_file = st.file_uploader("영상 업로드", type=["mp4", "avi", "mov", "mkv"])
 
@@ -70,28 +76,40 @@ with video_tab:
     if video_file is not None:
         suffix = Path(video_file.name).suffix or ".mp4"
         # Persist the upload once per file so reruns don't rewrite it.
-        if st.session_state.get("video_name") != (video_file.name, video_file.size):
+        upload_key = (video_file.name, video_file.size,
+                      hashlib.blake2b(video_file.getbuffer(), digest_size=16).hexdigest())
+        if st.session_state.get("video_name") != upload_key:
             old = st.session_state.get("video_path")
             if old:
                 Path(old).unlink(missing_ok=True)
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
                 tmp.write(video_file.getvalue())
             st.session_state["video_path"] = tmp.name
-            st.session_state["video_name"] = (video_file.name, video_file.size)
+            st.session_state["video_name"] = upload_key
+            st.session_state.pop("video_result", None)
         video_path = st.session_state["video_path"]
+        result_context = (upload_key, confidence, int(stride), int(max_frames), use_enhance)
+        if st.session_state.get("video_result_context") != result_context:
+            st.session_state.pop("video_result", None)
+            st.session_state["video_result_context"] = result_context
 
         try:
             info = probe_video(video_path)
+            video_stat = Path(video_path).stat()
+            timeline = cached_timeline(video_path, video_stat.st_size, video_stat.st_mtime_ns)
         except ValueError as exc:
             st.error(str(exc))
         else:
+            export_allowed = not timeline.is_vfr and timeline.timestamps_reliable
+            if not export_allowed:
+                st.warning("가변 프레임 또는 타임스탬프가 불확실한 영상입니다. 시간 왜곡 방지를 위해 이 탭의 결과 영상 저장을 제한합니다. 실제 시각 비교는 원본·개선 비교 탭을 이용하세요.")
             st.caption(
                 f"{info.width}x{info.height} · {info.fps:.1f} fps · "
                 f"{info.frame_count or '?'} 프레임"
             )
             if st.button("영상 탐지 시작", type="primary", key="detect_video"):
                 limit = int(max_frames) or None
-                total = info.frame_count // int(stride) if info.frame_count else 0
+                total = (timeline.frame_count + int(stride) - 1) // int(stride)
                 if limit and total:
                     total = min(total, limit)
                 out_path = Path(video_path).with_name(Path(video_path).stem + "_detected.mp4")
@@ -107,7 +125,7 @@ with video_tab:
                         stride=int(stride),
                         max_frames=limit,
                         preprocess=enhance_frame if use_enhance else None,
-                        output_path=out_path,
+                        output_path=out_path if export_allowed else None,
                     ):
                         stats.add(res)
                         frame_slot.image(
@@ -130,7 +148,7 @@ with video_tab:
                         "avg_ms": stats.avg_inference_ms,
                         "totals": dict(stats.totals),
                         "peak": dict(stats.peak_per_frame),
-                        "out_path": str(out_path),
+                        "out_path": str(out_path) if export_allowed else None,
                     }
 
             result_state = st.session_state.get("video_result")
@@ -153,8 +171,8 @@ with video_tab:
                     st.dataframe(rows, hide_index=True, width="stretch")
                 else:
                     st.write("탐지된 객체가 없습니다.")
-                out = Path(result_state["out_path"])
-                if out.exists():
+                out = Path(result_state["out_path"]) if result_state["out_path"] else None
+                if out is not None and out.exists():
                     st.download_button(
                         "결과 영상 다운로드 (mp4)",
                         out.read_bytes(),
