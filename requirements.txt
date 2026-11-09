@@ -1,0 +1,7 @@
+# Install PyTorch first with the platform-specific setup script.
+numpy>=1.26,<3
+opencv-python>=4.10,<5
+Pillow>=10,<13
+streamlit>=1.40,<2
+ultralytics>=8.3,<9
+

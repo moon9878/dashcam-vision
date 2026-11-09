@@ -1,0 +1,5 @@
+numpy<3,>=1.26
+opencv-python<5,>=4.10
+Pillow<13,>=10
+streamlit<2,>=1.40
+ultralytics<9,>=8.3

@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+Thumbs.db
+.vscode/*.log
+
+# Local data, outputs, and downloaded model weights
+data/input/*
+data/output/*
+!data/input/.gitkeep
+!data/output/.gitkeep
+runs/
+*.pt
+*.onnx
+*.engine
+*.mlmodel
+*.mlpackage
+
+# Streamlit and local secrets
+.streamlit/secrets.toml
+.env
+
