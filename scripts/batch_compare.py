@@ -22,6 +22,7 @@ from dashcam_cv.compare import (
     ComparisonSummary, DetectionSettings, compare_frame, compose_panels,
     preprocessors, save_report,
 )
+from dashcam_cv import paths
 from dashcam_cv.detector import PretrainedDetector, synchronize
 from dashcam_cv.video import iter_timed_frames, scan_timeline
 
@@ -153,8 +154,8 @@ def run_batch(args, detector=None) -> Path:
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("videos", nargs="*", help="Paths to clips; omit for the four representative samples")
-    p.add_argument("--samples-dir", type=Path, default=Path("data/input/web_samples"))
-    p.add_argument("--output", type=Path, default=Path("data/output/batch_compare"))
+    p.add_argument("--samples-dir", type=Path, default=paths.samples_dir())
+    p.add_argument("--output", type=Path, default=paths.output_dir() / "batch_compare")
     p.add_argument("--model", default="yolo11n.pt")
     p.add_argument("--frames", type=int, default=10)
     p.add_argument("--imgsz", type=int, default=640)

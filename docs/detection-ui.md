@@ -7,11 +7,37 @@
 | 화질 개선 알고리즘·프리셋·개선 영상 저장 | GPT (`enhancement`) | `src/dashcam_cv/enhancement.py`, `scripts/enhance_video.py`, `docs/enhancement.md`, `tests/test_enhancement.py` |
 | 일괄 비교 실험 도구 (여러 영상·파라미터 자동 실행) | GPT (예정) | 별도 `scripts/` 아래 새 파일 권장 |
 | 사전학습 YOLO 탐지, 영상 입력·프레임 순회, 비교 로직, Streamlit 화면 | Claude (`detection-ui`) | `src/dashcam_cv/detector.py`, `video.py`, `compare.py`, `compare_ui.py`, `tests/test_compare.py`, `.streamlit/config.toml`, 이 문서 |
+| 정답 확인 화면·정답 저장 규칙, 평가 실행·재현성 기록·결과 화면, 데이터 경로 해석 | Claude (`detection-ui`) | `annotate.py`, `src/dashcam_cv/annotation_store.py`, `box_editor/index.html`, `evaluation.py`, `eval_runner.py`, `eval_ui.py`, `provenance.py`, `paths.py`, `scripts/evaluate_annotations.py`, `tests/test_eval_runner.py`, `tests/test_paths.py` |
 | 공용 | 먼저 합의 | `app.py`, `README.md`, `requirements.txt`, `pyproject.toml` |
 
-- `detection-ui`는 `enhancement`의 커밋 `03dec77`을 그대로 병합했을 뿐 `enhancement.py`를 수정하지 않았습니다. 개선 알고리즘 변경은 `enhancement` 브랜치에서만 합니다.
-- `app.py`는 비교 탭 연결(`render_compare_tab`)과 모델 로더 워밍업만 바꿨습니다. UI 본문은 `compare_ui.py`에 둬서 `app.py` 충돌을 줄였습니다.
+- `detection-ui`는 `enhancement.py` 알고리즘을 수정하지 않았습니다(통합은 fast-forward 병합뿐). 개선 알고리즘 변경은 `enhancement` 브랜치에서만 합니다.
+- `app.py`는 탭 연결(`render_compare_tab`, `render_evaluation_tab`), 모델 로더 워밍업, 데이터 위치 표시만 바꿨습니다. UI 본문은 별도 모듈에 둬서 `app.py` 충돌을 줄였습니다.
 - `main`에는 PR로만 병합합니다.
+
+### GPT가 만든 파일을 `detection-ui`에서 고친 내역 (사용자 요청으로 정답 확인·평가 도구를 완성하면서)
+
+| 파일 | 변경 | 이유 |
+|---|---|---|
+| `annotate.py` | 전면 재작성(화면만). 저장·백업·충돌·초안·이동 규칙은 `annotation_store.py`로 분리 | 이동·필터·초안·확대·상태 표시 요구. 기존 저장 규칙(저장 직전 재읽기, 다른 프레임 보존, 원자적 교체)은 유지·강화 |
+| `box_editor/index.html` | 확대·이동·박스 표시 전환·저장 안 된 편집 표시 추가. 좌표 변환 단일화 | 확대 화면에서 그린 좌표를 원본 픽셀로 정확히 변환 |
+| `evaluation.py` | `match_frame`(TP/FP/FN 쌍 반환), 예측 박스 클리핑, 불리언 좌표 거부 추가. `score_frame`은 같은 결과 | 오탐·미검출 사례 화면과 정확성 테스트 |
+| `scripts/evaluate_annotations.py` | 로직을 `eval_runner.py`로 이동한 얇은 CLI. 옵션 `--preliminary-confirmed-only`, `--include-ai-reference` 추가, 기존 옵션·`load_reviewed`·`evaluate` 이름 유지 | 예비 평가를 명시적으로 선택하고 UI에서도 같은 코드를 쓰기 위해 |
+| `tests/test_evaluation.py` | `patch` 대상만 `dashcam_cv.eval_runner.*`로 변경(검증 내용 동일) | 로직 이동 |
+| `scripts/prepare_evaluation.py`, `scripts/batch_compare.py` | 기본 입력·출력 경로를 `paths`로 교체 | worktree에서 실행해도 데이터를 찾도록 |
+
+## 정답 확인·평가의 인터페이스 (계약)
+
+**`annotation_store`** — 상태: `human`(reviewed이고 AI 검토가 아님) / `ai_reference`(`annotation_method=ai_visual_review` 또는 `human_verified=false`) / `unconfirmed`(reviewed=false). 이전 형식(`annotation_method` 없음, reviewed=true)은 `human`으로 취급합니다. 저장은 `save_frame(...)`만 거칩니다. 저장 전 `annotation_backups/`에 백업, 잠금 후 재읽기, 화면이 본 리비전과 다르면 `SaveConflict`, 사용자 확인 프레임 수정은 `allow_human_overwrite`가 있어야 가능합니다. 임시 편집은 `drafts.json`에만 보관하며 정답이 아닙니다. 전체 초기화·일괄 덮어쓰기 함수는 없습니다.
+
+**`eval_runner.run_evaluation(dataset, mode, paths, ...)`** — `mode`는 `full` / `prelim_human` / `prelim_with_ai`. 항상 **새 폴더**(`evaluation_*`, `evaluation_prelim_human_*`, `evaluation_prelim_ai_included_*`)에 `evaluation.json`(schema 2), `metrics.csv`, `cases.csv`를 씁니다. 미확인 프레임은 `full`에서는 오류, 예비 모드에서는 제외 목록(`selection.excluded`)에 이유와 함께 기록합니다. 사용 프레임 ID, 장수, 영상별·라벨 출처별 개수와 비율, 정답 부분집합 해시, 정답 없는 클래스, 모델 가중치 SHA-256, 커밋·브랜치·수정 여부·diff 해시, 패키지 버전, 장치, 설정, 개선 설정 전체, 측정 방법을 기록합니다. 중간 실패는 `status`(`partial`/`failed`)와 오류로 남기고 `EvaluationError`를 냅니다. `staleness(report, dataset, current_settings)`가 정답·이미지·개선 프리셋·설정이 바뀐 결과를 걸러 냅니다.
+
+**실행 순서 회전**은 `compare.compare_frame` 한 곳에서만 합니다(`sequence_index`).
+
+**`paths`** — 데이터 루트 우선순위: `DASHCAM_DATA_ROOT` → worktree면 메인 체크아웃의 `data/` → `<프로젝트>/data`. 해석만 하고 폴더를 만들거나 내려받지 않습니다. 가상환경이 `pip install -e .`로 메인 체크아웃의 `src`를 가리키므로, 다른 worktree의 `src`를 쓰려면 `PYTHONPATH`를 지정해야 합니다.
+
+## 시작 시 동작
+
+앱을 열거나 영상을 고르는 것만으로는 모델을 불러오거나 내려받지 않습니다(비교 탭은 첫 비교 버튼, 평가 탭은 `평가 실행`, 정답 확인은 자동 제안이 필요할 때). 영상 수집·다운로드와 기존 결과 덮어쓰기는 앱이 자동으로 하지 않습니다.
 
 ## enhancement와의 접점 (계약)
 

@@ -7,8 +7,10 @@ import cv2
 import numpy as np
 import streamlit as st
 
+from dashcam_cv import paths
 from dashcam_cv.compare_ui import render_compare_tab
 from dashcam_cv.detector import PretrainedDetector
+from dashcam_cv.eval_ui import render_evaluation_tab
 from dashcam_cv.device import device_summary
 from dashcam_cv.enhancement import enhance_frame
 from dashcam_cv.video import RunningSummary, detect_video, probe_video, scan_timeline
@@ -31,11 +33,17 @@ def load_detector() -> PretrainedDetector:
 
 confidence = st.sidebar.slider("탐지 신뢰도 (이미지·영상 탭)", 0.05, 0.95, 0.25, 0.05)
 
-image_tab, video_tab, compare_tab = st.tabs(["이미지", "영상", "원본·개선 비교"])
+st.sidebar.caption(f"데이터 위치: {paths.data_root()} ({paths.describe()['source']}). 바꾸려면 환경변수 DASHCAM_DATA_ROOT 를 지정하세요.")
+
+image_tab, video_tab, compare_tab, eval_tab = st.tabs(["이미지", "영상", "원본·개선 비교", "정답 평가"])
 
 # -------------------------------------------------------------- comparison
 with compare_tab:
     render_compare_tab(load_detector)
+
+# -------------------------------------------------------------- ground-truth evaluation
+with eval_tab:
+    render_evaluation_tab(load_detector)
 
 # ---------------------------------------------------------------- image
 with image_tab:

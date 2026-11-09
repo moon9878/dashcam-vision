@@ -1,96 +1,67 @@
-"""Evaluate reviewed boxes only, using fixed confidence and IoU thresholds (not mAP)."""
+"""Evaluate annotated boxes with fixed confidence/IoU thresholds (not mAP). Logic: dashcam_cv.eval_runner.
+
+Default is the FULL evaluation: every frame must be reviewed. A partial run must be chosen explicitly:
+
+  --preliminary-confirmed-only                    only human-confirmed frames (others are listed as excluded)
+  --preliminary-confirmed-only --include-ai-reference
+                                                  also include AI-reference labels (results are NOT human ground truth)
+
+Preliminary runs are written to their own folders and titled as preliminary; they are never full-dataset results.
+"""
 import argparse
-import csv
-import hashlib
-import json
-from dataclasses import asdict
-from datetime import datetime, timezone
 from pathlib import Path
 
-import cv2
-import numpy as np
-
-from dashcam_cv.compare import compare_frame, DetectionSettings, preprocessors
-from dashcam_cv.detector import PretrainedDetector
-from dashcam_cv.evaluation import TARGET_CLASSES, validate_boxes, score_frame, metrics
+from dashcam_cv import annotation_store as store
+from dashcam_cv import eval_runner, paths
 
 
-def load_reviewed(dataset,allow_ai=False):
-    data=json.loads((dataset/'annotations.json').read_text(encoding='utf-8'))
-    if not data['images'] or any(i.get('reviewed') is not True for i in data['images']):
-        raise ValueError('All frames must be explicitly reviewed before accuracy evaluation')
-    if not allow_ai and any(i.get('annotation_method')=='ai_visual_review' for i in data['images']):
-        raise ValueError('AI reference labels require human confirmation or explicit --allow-ai-reference; results are preliminary')
-    for item in data['images']:
-        path=(dataset/item['image']).resolve()
-        if path.parent != (dataset/'images').resolve():
-            raise ValueError('Image outside dataset')
-        if hashlib.sha256(path.read_bytes()).hexdigest()!=item['image_sha256']:
-            raise ValueError('Image hash mismatch')
-        validate_boxes(item['boxes'],item['width'],item['height'])
+def load_reviewed(dataset, allow_ai=False):
+    """Validate that a FULL evaluation is allowed; returns the annotation data."""
+    dataset = Path(dataset)
+    data = store.load(dataset)
+    selected, _ = eval_runner.select_frames(data['images'], eval_runner.FULL, allow_ai_reference=allow_ai)
+    eval_runner.verify_items(dataset, selected)
     return data
 
 
+def resolve_mode(args):
+    prelim = getattr(args, 'preliminary_confirmed_only', False)
+    include_ai = getattr(args, 'include_ai_reference', False)
+    if include_ai and not prelim:
+        raise ValueError('--include-ai-reference only applies together with --preliminary-confirmed-only')
+    if prelim:
+        return eval_runner.PRELIM_AI if include_ai else eval_runner.PRELIM_HUMAN
+    return eval_runner.FULL
+
+
 def evaluate(args):
-    data=load_reviewed(args.dataset,getattr(args,'allow_ai_reference',False))  # fail before loading/downloading model
-    configs=preprocessors(args.paths)
-    if not 0 < args.iou <= 1 or not 0 < args.confidence < 1:
-        raise ValueError('Invalid IoU or confidence threshold')
-    detector=PretrainedDetector(args.model)
-    settings=DetectionSettings.from_detector(detector,args.imgsz,args.confidence)
-    totals={n:{c:[0,0,0] for c in TARGET_CLASSES} for n in configs}
-    records=[]
-    warmed=set()
-    for sequence,item in enumerate(data['images']):
-        frame=cv2.imdecode(np.fromfile(args.dataset/item['image'],np.uint8),cv2.IMREAD_COLOR)
-        if frame is None or frame.shape[:2]!=(item['height'],item['width']):
-            raise ValueError('Invalid image shape')
-        geometry=frame.shape
-        if geometry not in warmed:
-            compare_frame(frame,detector,settings,configs)
-            warmed.add(geometry)
-        fc=compare_frame(frame,detector,settings,configs,index=item['frame_index'],
-            timestamp_ms=item['timestamp_ms'],sequence_index=sequence)
-        for name,result in fc.paths.items():
-            scores=score_frame(item['boxes'],result.detections,args.iou)
-            for c,s in scores.items():
-                for j,key in enumerate(('tp','fp','fn')):
-                    totals[name][c][j]+=s[key]
-            records.append({'image_id':item['id'],'path':name,'scores':scores,
-                            'predictions':result.detections,'preprocess_ms':result.preprocess_ms,
-                            'predict_ms':result.detect_ms})
-        print(f"{sequence+1}/{len(data['images'])}: {item['id']}",flush=True)
-    out=args.dataset/('evaluation_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ'))
-    out.mkdir(exist_ok=False)
-    rows=[]
-    for name,classes in totals.items():
-        for c,values in classes.items():
-            rows.append({'path':name,'class':c,**metrics(*values)})
-        rows.append({'path':name,'class':'all_micro',**metrics(*(sum(v[j] for v in classes.values()) for j in range(3)))})
-    with (out/'metrics.csv').open('x',encoding='utf-8-sig',newline='') as f:
-        w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
-    with (out/'evaluation.json').open('x',encoding='utf-8') as f:
-        json.dump({'note':'Fixed-threshold precision/recall/F1, not mAP. Small related-frame evaluation set, not independent generalization evidence.',
-                   'reference_warning':'Includes AI-visual-review reference labels; not independently human-verified ground truth' if any(i.get('annotation_method')=='ai_visual_review' for i in data['images']) else None,
-                   'reference_methods':{method:sum(i.get('annotation_method','manual_review')==method for i in data['images']) for method in set(i.get('annotation_method','manual_review') for i in data['images'])},
-                   'settings':asdict(settings),'iou':args.iou,
-                   'annotations_sha256':hashlib.sha256((args.dataset/'annotations.json').read_bytes()).hexdigest(),
-                   'enhancement_configs':{n:asdict(c) if c else None for n,c in configs.items()},
-                   'metrics':rows,'frames':records},f,ensure_ascii=False,indent=2)
+    def progress(done, total, ident):
+        print(f'{done}/{total}: {ident}', flush=True)
+
+    out = eval_runner.run_evaluation(
+        Path(args.dataset), resolve_mode(args), list(args.paths), model=args.model, imgsz=args.imgsz,
+        confidence=args.confidence, iou=args.iou, allow_ai_reference=getattr(args, 'allow_ai_reference', False),
+        progress=progress)
     print(f'Saved {out}')
+    return out
 
 
-if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--dataset',type=Path,default=Path('data/output/evaluation_40'))
-    p.add_argument('--paths',nargs='+',default=['original','balanced','night','fast_balanced','fast_night'])
-    p.add_argument('--model',default='yolo11n.pt')
-    p.add_argument('--imgsz',type=int,default=640)
-    p.add_argument('--confidence',type=float,default=.25)
-    p.add_argument('--iou',type=float,default=.5)
-    p.add_argument('--allow-ai-reference',action='store_true',help='Explicitly allow AI-reviewed reference labels; produces preliminary results only')
-    a=p.parse_args()
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--dataset', type=Path, default=paths.default_dataset())
+    p.add_argument('--paths', nargs='+', default=['original', 'balanced', 'night', 'fast_balanced', 'fast_night'])
+    p.add_argument('--model', default='yolo11n.pt')
+    p.add_argument('--imgsz', type=int, default=640)
+    p.add_argument('--confidence', type=float, default=.25)
+    p.add_argument('--iou', type=float, default=.5)
+    p.add_argument('--allow-ai-reference', action='store_true',
+                   help='Full evaluation only: allow frames whose labels are AI-reviewed references (still preliminary)')
+    p.add_argument('--preliminary-confirmed-only', action='store_true',
+                   help='Explicit preliminary evaluation on human-confirmed frames only; excluded frames are recorded')
+    p.add_argument('--include-ai-reference', action='store_true',
+                   help='With --preliminary-confirmed-only: also include AI-reference frames (separate, clearly labelled result)')
+    a = p.parse_args()
     try:
         evaluate(a)
-    except (ValueError,OSError) as exc:
-        p.exit(1,f'Evaluation stopped: {exc}\n')
+    except (ValueError, OSError, eval_runner.EvaluationError) as exc:
+        p.exit(1, f'Evaluation stopped: {exc}\n')

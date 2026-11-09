@@ -27,12 +27,15 @@ from .compare import (
     save_report,
     unique_path,
 )
-from .detector import PretrainedDetector
+from .detector import DEFAULT_MODEL, PretrainedDetector
+from .device import select_device
 from .video import Timeline, read_frame_at, scan_timeline
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SAMPLES_DIR = PROJECT_ROOT / "data" / "input" / "web_samples"
-OUTPUT_DIR = PROJECT_ROOT / "data" / "output" / "compare"
+from . import paths as _paths
+
+# Data locations come from DASHCAM_DATA_ROOT / worktree detection (see dashcam_cv.paths), not from this file's location.
+SAMPLES_DIR = _paths.samples_dir()
+OUTPUT_DIR = _paths.output_dir() / "compare"
 IMGSZ_CHOICES = [320, 480, 640, 960]
 _TEMP_FILES: set[str] = set()
 
@@ -119,6 +122,17 @@ def _choose_video() -> tuple[Path, str] | None:
     return Path(st.session_state["cmp_upload_path"]), upload.name
 
 
+def _prepare_detector(get_detector: Callable[[], PretrainedDetector], imgsz: int) -> PretrainedDetector:
+    """Load the shared model on first use and warm it up once per input size (kept out of per-frame timings)."""
+    with st.spinner("모델을 준비하는 중입니다 (첫 실행에서만)..."):
+        detector = get_detector()
+        st.session_state["cmp_model_load_seconds"] = detector.load_seconds
+        warm = st.session_state.setdefault("cmp_warm", {})
+        if imgsz not in warm:
+            warm[imgsz] = detector.warmup(imgsz)
+    return detector
+
+
 def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
     st.markdown(
         "같은 원본 프레임에 **원본 · 기본 개선 · 야간 개선**(선택: 고속 개선)을 적용하고, **같은 모델·입력 크기·신뢰도·장치**로 탐지해 나란히 비교합니다. "
@@ -160,17 +174,17 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
     imgsz = c1.selectbox("입력 크기 (imgsz)", IMGSZ_CHOICES, index=IMGSZ_CHOICES.index(640), key="cmp_imgsz")
     confidence = c2.slider("신뢰도 임계값", 0.05, 0.95, 0.25, 0.05, key="cmp_conf")
 
-    detector = get_detector()
-    warm = st.session_state.setdefault("cmp_warm", {})
-    if imgsz not in warm:
-        with st.spinner(f"imgsz={imgsz} 워밍업 중..."):
-            warm[imgsz] = detector.warmup(imgsz)
-    settings = DetectionSettings.from_detector(detector, imgsz, confidence)
+    # The model is NOT loaded (or downloaded) just by opening this tab; it loads on the first compare/run click.
+    settings = DetectionSettings(model=DEFAULT_MODEL, device=str(select_device()), imgsz=int(imgsz), confidence=float(confidence))
     c3.markdown(f"**모델** `{settings.model}`  \n**장치** `{settings.device}`")
-    st.caption(
-        f"초기 준비(1회): 모델 로드 {detector.load_seconds:.2f} s + 워밍업(imgsz={imgsz}) {warm[imgsz]:.2f} s. "
-        "아래 프레임별 시간에는 포함되지 않습니다."
-    )
+    warm = st.session_state.setdefault("cmp_warm", {})
+    loaded = st.session_state.get("cmp_model_load_seconds")
+    if loaded is None:
+        st.caption("모델은 아래 비교 버튼을 처음 누를 때 불러옵니다 (가중치 파일이 없으면 이때 한 번 내려받습니다). "
+                   "모델 로드·워밍업 시간은 프레임별 시간에 포함되지 않습니다.")
+    else:
+        st.caption(f"초기 준비(1회): 모델 로드 {loaded:.2f} s" + (f" + 워밍업(imgsz={imgsz}) {warm[imgsz]:.2f} s. " if imgsz in warm else ". ")
+                   + "아래 프레임별 시간에는 포함되지 않습니다.")
     selected = st.multiselect(
         "비교 경로 (원본은 항상 포함)",
         [p for p in ALL_PATHS if p != "original"],
@@ -196,6 +210,7 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
     st.caption(f"선택한 프레임의 시각: {timeline.timestamps_ms[frame_index] / 1000:.3f} s")
     if st.button(f"이 프레임으로 {len(names)}개 경로 비교", key="cmp_preview"):
         try:
+            detector = _prepare_detector(get_detector, imgsz)
             with st.spinner("미리보기 처리 중..."):
                 ts, frame = read_frame_at(video_path, timeline, frame_index)
                 fc = compare_frame(frame, detector, settings, configs, index=frame_index, timestamp_ms=ts)
@@ -230,8 +245,13 @@ def render_compare_tab(get_detector: Callable[[], PretrainedDetector]) -> None:
     keep_boxes = o2.checkbox("JSON에 박스 좌표 포함", value=True, key="cmp_boxes")
 
     if st.button("구간 비교 실행", type="primary", key="cmp_run"):
-        _run(video_path, display_name, timeline, detector, settings, configs, int(start), int(stride), to_process,
-             save_video and export_allowed, keep_boxes, warm[imgsz])
+        try:
+            detector = _prepare_detector(get_detector, imgsz)
+        except (ValueError, RuntimeError, OSError) as exc:
+            st.error(f"모델을 준비하지 못했습니다: {exc}")
+        else:
+            _run(video_path, display_name, timeline, detector, settings, configs, int(start), int(stride), to_process,
+                 save_video and export_allowed, keep_boxes, st.session_state["cmp_warm"][imgsz])
 
     _show_results()
 

@@ -17,7 +17,7 @@ python -m streamlit run annotate.py -- --dataset data/output/evaluation_40
 
 신뢰도 설정을 바꾼 뒤 ‘YOLO 제안 다시 생성’을 누르면 새 제안을 만듭니다. 현재 박스가 있거나 이미 정답 확정된 프레임은 ‘현재 박스를 새 자동 제안으로 바꾸기’를 먼저 선택해야 합니다. 확정된 정답을 자동으로 덮어쓰지 않습니다.
 
-누락·오탐을 포함해 전체 대상을 확인한 뒤 확인 체크박스와 저장 버튼을 누르세요. 박스가 0개인 프레임도 직접 확인해야 합니다. 프레임 변경 전에 저장해야 합니다. 다음 대상만 표시합니다.
+누락·오탐을 포함해 전체 대상을 확인한 뒤 확인 체크박스와 저장 버튼을 누르세요. 박스가 0개인 프레임도 직접 확인해야 합니다. 저장하지 않고 다른 프레임으로 이동하면 편집 내용은 `drafts.json`에 초안으로 보관되고(정답이 아님) 돌아오면 복원됩니다. 다음 대상만 표시합니다.
 
 - person: 보행자
 - bicycle: 자전거
@@ -47,3 +47,25 @@ python -m scripts.evaluate_annotations --confidence 0.25 --iou 0.5
 AI가 원본·YOLO 제안을 직접 보고 수정한 항목은 `annotation_method=ai_visual_review`, `human_verified=false`로 기록합니다. 경계나 차종이 애매한 항목은 `review_status=needs_human_review`, `reviewed=false`로 남기며 화면에 사유를 표시합니다. 기본 화면은 재확인할 항목만 보여 주고 ‘모든 프레임 보기’로 전체를 볼 수 있습니다. 사용자가 저장하면 human_confirmed로 전환합니다.
 
 AI 참고 라벨이 포함된 결과를 인간 정답 기반 정확도로 제시하지 않습니다. 모든 항목의 reviewed=true 이후에도 AI 참고 라벨을 포함하려면 평가 명령에 `--allow-ai-reference`를 명시해야 합니다. 그 경우 JSON에 AI 참고 평가라는 경고와 라벨 작성 방법별 개수를 기록합니다. 미확인 프레임은 이 옵션으로도 평가할 수 없습니다.
+
+
+## 정답 확인 화면과 예비 평가 (detection-ui 갱신)
+
+정답 확인 화면(`annotate.py`)은 다음을 제공합니다. 구현 위치와 규칙은 `docs/detection-ui.md`에 있습니다.
+
+- 상태 표시: 사용자 확인 / AI 참고(사람 미확인) / 미확인, 작성 출처, AI 검토 사유. 필터와 `◀ 이전` / `다음 ▶` / `⏭ 다음 미확인` 이동. 저장 직후 진행률이 갱신됩니다.
+- 확대(1~8×)·화면 이동·박스 표시 전환. 확대 화면에서 그린 좌표도 원본 픽셀 좌표입니다.
+- 저장 전 `annotation_backups/` 백업, 동시 저장 충돌 방지, 사용자 확인 프레임 수정은 명시적 체크 후에만 가능. 전체 초기화·일괄 덮어쓰기는 없습니다.
+
+전체 40장 평가가 막혀 있어도 **예비 평가**를 명시적으로 선택할 수 있습니다.
+
+```powershell
+python -m scripts.evaluate_annotations --preliminary-confirmed-only                         # 사용자 확인 프레임만
+python -m scripts.evaluate_annotations --preliminary-confirmed-only --include-ai-reference    # AI 참고 포함(별도 결과)
+```
+
+- 예비 결과는 별도 폴더(`evaluation_prelim_human_*`, `evaluation_prelim_ai_included_*`)와 제목으로 저장하며 전체 40장 성능으로 표현하지 않습니다.
+- 사용·제외 프레임 ID와 이유, 사용 장수, 영상별·라벨 출처별 개수와 사람/AI 비율, 정답 부분집합 해시, 모델 가중치 해시, 커밋·수정 여부, 패키지 버전, 장치, 설정, 측정 방법을 기록합니다.
+- 미확인 프레임은 자동 승인되거나 조용히 제외되지 않습니다(전체 평가에서는 오류, 예비 평가에서는 제외 목록에 이유와 함께 기록). AI 참고 라벨은 `--include-ai-reference`를 명시했을 때만 포함되며 사람 검증 정답으로 표시하지 않습니다.
+- 정답이 한 개도 없는 클래스는 Precision/Recall/F1 대신 "성능 미확인"으로 표시합니다.
+- AI 참고 라벨은 YOLO 제안을 수정해 만들었으므로 YOLO 결과에 유리하게 치우칠 수 있습니다.

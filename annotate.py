@@ -1,109 +1,226 @@
-"""Manual image annotation app; run with streamlit run annotate.py -- --dataset PATH."""
+"""정답 확인 화면. 실행: streamlit run annotate.py -- --dataset PATH
+
+저장·충돌 방지·백업·초안 규칙은 ``dashcam_cv.annotation_store``에 있습니다. 이 파일은 화면만 담당합니다.
+"""
 import argparse
 import base64
-import json
-import os
 import hashlib
+import json
 from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
 
-from dashcam_cv.evaluation import validate_boxes
+from dashcam_cv import annotation_store as store
+from dashcam_cv import paths
 from dashcam_cv.annotation import suggest_boxes
 from dashcam_cv.detector import PretrainedDetector
+from dashcam_cv.evaluation import validate_boxes
 
-parser=argparse.ArgumentParser()
-parser.add_argument('--dataset',type=Path,default=Path('data/output/evaluation_40'))
-parser.add_argument('--model',default='yolo11n.pt')
-args=parser.parse_args()
-annotation_path=args.dataset.resolve()/'annotations.json'
-st.set_page_config(page_title='블랙박스 정답 표시',layout='wide')
-st.title('평가용 정답 박스 표시')
-st.write('YOLO가 먼저 객체 박스를 제안합니다. 틀린 박스는 수정·삭제하고 빠진 객체만 추가한 뒤 정답으로 확정하세요.')
-st.caption('car=승용차 · bus=버스 · truck=트럭 · person=보행자 · bicycle=자전거 · motorcycle=오토바이')
-st.caption('가려진 객체는 보이는 범위에 박스를 표시합니다. 식별할 수 없는 작은 점이나 그림자는 표시하지 마세요. 이 기준을 모든 영상에 동일하게 적용하세요.')
+parser = argparse.ArgumentParser()
+parser.add_argument("--dataset", type=Path, default=None, help="기본값: <데이터 루트>/output/evaluation_40")
+parser.add_argument("--model", default="yolo11n.pt")
+args, _unknown = parser.parse_known_args()
+dataset = (args.dataset or paths.default_dataset()).resolve()
+annotation_path = dataset / "annotations.json"
+
+st.set_page_config(page_title="블랙박스 정답 확인", layout="wide")
+st.title("평가용 정답 박스 확인")
+
 if not annotation_path.is_file():
-    st.error('평가 이미지가 준비되지 않았습니다. 먼저 prepare_evaluation을 실행하세요.')
-    st.stop()
-data=json.loads(annotation_path.read_text(encoding='utf-8'))
-images=data['images']
-done=sum(bool(i['reviewed']) for i in images)
-st.progress(done/len(images),text=f'확인 완료: {done}/{len(images)}')
-ai_count=sum(i['reviewed'] and i.get('annotation_method')=='ai_visual_review' for i in images)
-st.caption(f'사용자 확인 {done-ai_count}장 · AI 검토 참고 정답 {ai_count}장 · 재확인 필요 {len(images)-done}장')
-show_all=st.checkbox('모든 프레임 보기 (AI 검토 완료 포함)',value=False)
-choices=[n for n,i in enumerate(images) if show_all or not i['reviewed']]
-if not choices:
-    st.success('재확인할 프레임이 없습니다. 전체 보기를 켜면 저장된 정답을 볼 수 있습니다.')
-    st.stop()
-selected=st.selectbox('프레임 선택',choices,key='review_frame_selection',format_func=lambda n:f"{'✓ AI' if images[n].get('annotation_method')=='ai_visual_review' and images[n]['reviewed'] else '✓' if images[n]['reviewed'] else '○'} {n+1}. {images[n]['id']}")
-item=images[selected]
-if item.get('review_notes'):
-    st.warning('AI 검토 메모: '+item['review_notes'])
-if item.get('annotation_method')=='ai_visual_review':
-    st.caption('AI가 원본과 자동 제안을 보며 수정한 참고 라벨입니다. 사람이 확인한 정답과 구분됩니다.')
-path=(args.dataset/item['image']).resolve()
-if path.parent != (args.dataset/'images').resolve():
-    st.error('잘못된 이미지 경로입니다.')
+    st.error(f"평가 이미지가 준비되지 않았습니다: {annotation_path}\n\n먼저 `python -m scripts.prepare_evaluation` 을 실행하거나 `--dataset` 경로를 확인하세요.")
     st.stop()
 
-@st.cache_resource(show_spinner='사전학습 YOLO 모델을 준비하는 중입니다…')
+data = store.load(dataset)
+images = data["images"]
+by_id = {i["id"]: i for i in images}
+dataset_id = hashlib.blake2b(str(annotation_path).encode(), digest_size=6).hexdigest()
+ss = st.session_state
+
+# ------------------------------------------------------------------ navigation (callbacks run before widgets)
+def _go(target, show_all_if_hidden=False):
+    if not target:
+        return
+    if show_all_if_hidden and target not in store.filtered_ids(store.load(dataset)["images"], ss.get("flt", "미확인 (재확인 필요)")):
+        ss["flt"] = "모든 프레임"
+    ss["frame_pick"] = target
+
+
+def cb_prev():
+    _go(store.step(ss.get("_ids", []), ss.get("frame_pick"), -1))
+
+
+def cb_next():
+    _go(store.step(ss.get("_ids", []), ss.get("frame_pick"), +1))
+
+
+def cb_next_unconfirmed():
+    _go(store.next_unconfirmed(store.load(dataset)["images"], ss.get("frame_pick")), show_all_if_hidden=True)
+
+
+if ss.get("_goto"):  # set by a save; applied before the selectbox exists
+    _go(ss.pop("_goto"), show_all_if_hidden=True)
+
+# ------------------------------------------------------------------ sidebar: progress and filter
+c = store.counts(images)
+with st.sidebar:
+    st.subheader("진행 현황")
+    st.progress(c[store.HUMAN] / c["total"], text=f"사용자 확인 {c[store.HUMAN]}/{c['total']}")
+    st.progress((c[store.HUMAN] + c[store.AI_REFERENCE]) / c["total"], text=f"AI 참고 포함 {c[store.HUMAN] + c[store.AI_REFERENCE]}/{c['total']}")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("사용자 확인", c[store.HUMAN])
+    m2.metric("AI 참고", c[store.AI_REFERENCE])
+    m3.metric("미확인", c[store.UNCONFIRMED])
+    st.caption("AI 참고 라벨은 사람이 확인한 정답이 아닙니다. 미확인 프레임은 자동 승인되거나 평가에서 조용히 제외되지 않습니다.")
+    flt = st.radio("보기 필터", list(store.FILTERS), key="flt", index=0)
+    st.divider()
+    st.caption(f"정답 파일: {annotation_path}")
+    st.caption(f"자동 백업 폴더: {dataset / 'annotation_backups'}")
+    st.caption(f"데이터 루트: {paths.data_root()} ({paths.describe()['source']})")
+
+ids = store.filtered_ids(images, flt)
+ss["_ids"] = ids
+if not ids:
+    st.success(f"'{flt}'에 해당하는 프레임이 없습니다. 필터를 '모든 프레임'으로 바꿔 보세요.")
+    st.stop()
+if ss.get("frame_pick") not in ids:
+    ss["frame_pick"] = store.nearest_remaining(images, ids, ss.get("_last_id", "")) or ids[0]
+
+
+def fmt(i):
+    it = by_id[i]
+    return f"{store.STATE_ICONS[store.label_state(it)]} {images.index(it) + 1}. {i}"
+
+
+nav = st.columns([1, 1, 1, 4])
+nav[0].button("◀ 이전", on_click=cb_prev, disabled=store.step(ids, ss["frame_pick"], -1) is None, width="stretch")
+nav[1].button("다음 ▶", on_click=cb_next, disabled=store.step(ids, ss["frame_pick"], +1) is None, width="stretch")
+nav[2].button("⏭ 다음 미확인", on_click=cb_next_unconfirmed, disabled=c[store.UNCONFIRMED] == 0, width="stretch")
+nav[3].selectbox(f"프레임 ({flt}: {len(ids)}개)", ids, key="frame_pick", format_func=fmt)
+
+item_id = ss["frame_pick"]
+ss["_last_id"] = item_id
+item = by_id[item_id]
+state = store.label_state(item)
+rev = store.record_revision(item)
+
+if ss.get("_flash"):
+    st.success(ss.pop("_flash"))
+
+# ------------------------------------------------------------------ status, provenance, AI review reason
+badge = {store.HUMAN: "green", store.AI_REFERENCE: "orange", store.UNCONFIRMED: "red"}[state]
+st.markdown(f"### :{badge}[{store.STATE_ICONS[state]} {store.STATE_LABELS[state]}] &nbsp; `{item_id}`")
+st.caption(f"작성 출처: {store.provenance_text(item)}")
+if item.get("review_notes"):
+    (st.warning if state != store.HUMAN else st.info)(f"**AI 검토 사유:** {item['review_notes']}")
+elif state == store.UNCONFIRMED:
+    st.caption("AI 검토 메모가 없는 프레임입니다.")
+if state == store.AI_REFERENCE:
+    st.info("AI가 원본과 YOLO 제안을 보고 수정한 **참고 라벨**입니다. 확인 후 저장하면 사용자 확인 정답으로 바뀝니다.")
+
+# ------------------------------------------------------------------ per-frame draft (kept on disk so moving away never loses edits)
+path = (dataset / item["image"]).resolve()
+if path.parent != (dataset / "images").resolve():
+    st.error("잘못된 이미지 경로입니다.")
+    st.stop()
+
+
+@st.cache_resource(show_spinner="사전학습 YOLO 모델을 준비하는 중입니다…")
 def load_proposer(model):
     return PretrainedDetector(model)
 
-auto = st.checkbox('프레임을 선택하면 자동 탐지 제안',value=True)
-confidence = st.slider('자동 제안 신뢰도',.05,.95,.25,.05)
-dataset_id = hashlib.blake2b(str(annotation_path).encode(),digest_size=8).hexdigest()
-saved_revision=hashlib.blake2b(json.dumps({'boxes':item['boxes'],'reviewed':item['reviewed'],'status':item.get('review_status')},sort_keys=True).encode(),digest_size=8).hexdigest()
-draft_key = f"draft_{dataset_id}_{item['id']}_{saved_revision}"
-if draft_key not in st.session_state:
-    st.session_state[draft_key] = {'boxes':item['boxes'],'origin':'saved' if item['reviewed'] else 'manual', 'revision':0}
-draft = st.session_state[draft_key]
-replace = st.checkbox('현재 박스를 새 자동 제안으로 바꾸기',key=f'replace_{draft_key}')
-regenerate = st.button('YOLO 제안 다시 생성',disabled=bool(draft['boxes'] or item['reviewed']) and not replace)
-initial = auto and not item['reviewed'] and not draft['boxes'] and draft['origin']=='manual'
-if initial or (regenerate and (not (draft['boxes'] or item['reviewed']) or replace)):
+
+@st.cache_data(show_spinner=False)
+def image_data_url(p: str, mtime_ns: int):
+    return "data:image/png;base64," + base64.b64encode(Path(p).read_bytes()).decode()
+
+
+drafts_state = ss.setdefault("_drafts", {})
+key = f"{dataset_id}:{item_id}:{rev}"
+if key not in drafts_state:
+    disk = store.load_drafts(dataset).get(item_id)
+    if disk and disk.get("base_revision") == rev:
+        drafts_state[key] = {"boxes": disk["boxes"], "origin": disk.get("origin", "draft"), "revision": 0, "restored": disk.get("saved_utc"),
+                             **{k: v for k, v in disk.items() if k.startswith("proposal_")}}
+    else:
+        drafts_state[key] = {"boxes": json.loads(json.dumps(item["boxes"])), "origin": "saved" if item.get("reviewed") else "record", "revision": 0}
+        if disk:
+            st.warning("이 프레임의 보관된 초안은 정답 파일이 바뀐 뒤라 불러오지 않았습니다. 초안 파일은 그대로 남아 있습니다.")
+draft = drafts_state[key]
+if draft.get("restored"):
+    st.info(f"이전에 저장하지 않고 이동한 편집 초안을 복원했습니다 ({draft['restored']}). 초안은 정답으로 확정되지 않았습니다.")
+
+auto = st.checkbox("빈 프레임이면 선택 시 YOLO 박스 자동 제안", value=True, key="auto_proposal")
+confidence = st.slider("자동 제안 신뢰도", 0.05, 0.95, 0.25, 0.05, key="proposal_conf")
+replace = st.checkbox("현재 박스를 새 자동 제안으로 바꾸기", key=f"replace_{key}")
+regenerate = st.button("YOLO 제안 다시 생성", disabled=bool(draft["boxes"] or item["reviewed"]) and not replace)
+initial = auto and not item["reviewed"] and not draft["boxes"] and draft["origin"] == "record"
+if initial or (regenerate and (not (draft["boxes"] or item["reviewed"]) or replace)):
     try:
-        with st.spinner('현재 프레임의 객체를 자동 탐지하는 중입니다…'):
-            proposal = suggest_boxes(path,load_proposer(args.model),confidence)
-        proposal['revision'] = draft['revision'] + 1
-        st.session_state[draft_key] = draft = proposal
-    except (ValueError,RuntimeError,OSError) as exc:
-        st.error(f'자동 제안에 실패했습니다. 수동으로 표시할 수 있습니다: {exc}')
-        draft['origin']='proposal_failed'
-if draft['origin']=='yolo_proposal':
+        with st.spinner("현재 프레임의 객체를 자동 탐지하는 중입니다…"):
+            proposal = suggest_boxes(path, load_proposer(args.model), confidence)
+        proposal["revision"] = draft["revision"] + 1
+        drafts_state[key] = draft = proposal
+    except (ValueError, RuntimeError, OSError) as exc:
+        st.error(f"자동 제안에 실패했습니다. 수동으로 표시할 수 있습니다: {exc}")
+        draft["origin"] = "proposal_failed"
+if draft["origin"] == "yolo_proposal":
     st.info(f"자동 제안 초안입니다. 모델 {draft['proposal_model']} · 신뢰도 {draft['proposal_confidence']}. 누락과 오탐을 확인한 뒤 확정하세요.")
-elif item['reviewed']:
-    st.info('확인 완료된 정답입니다. 자동 제안으로 덮어쓰지 않습니다.')
-editor=components.declare_component('manual_boxes',path=str(Path(__file__).resolve().parent/'src/dashcam_cv/box_editor'))
-value=editor(image='data:image/png;base64,'+base64.b64encode(path.read_bytes()).decode(),
-             image_id=item['id'],boxes=draft['boxes'],revision=draft['revision'],key=f"{draft_key}_{draft['revision']}",default=None)
-boxes=value['boxes'] if value and value.get('image_id')==item['id'] and value.get('revision')==draft['revision'] else draft['boxes']
-draft['boxes']=boxes
-st.caption(f"{item['width']}×{item['height']} / 원본 프레임 {item['frame_index']} / {item['timestamp_ms']/1000:.3f}초. 박스 {len(boxes)}개. 프레임을 바꾸기 전에 저장하세요.")
-box_hash=hashlib.blake2b(json.dumps(boxes,sort_keys=True).encode(),digest_size=8).hexdigest()
-confirmed=st.checkbox('자동 제안의 누락·오탐을 포함해 대상 전체를 확인했습니다 (객체가 없는 경우도 확인)',key=f"confirm_{draft_key}_{draft['revision']}_{box_hash}")
-if st.button('정답 저장·확인 완료',type='primary',disabled=not confirmed):
+
+editor = components.declare_component("manual_boxes", path=str(Path(__file__).resolve().parent / "src/dashcam_cv/box_editor"))
+value = editor(image=image_data_url(str(path), path.stat().st_mtime_ns), image_id=item_id, boxes=draft["boxes"], saved_boxes=item["boxes"],
+               revision=draft["revision"], key=f"{key}:{draft['revision']}", default=None)
+boxes = value["boxes"] if value and value.get("image_id") == item_id and value.get("revision") == draft["revision"] else draft["boxes"]
+draft["boxes"] = boxes
+dirty = not store.boxes_equal(boxes, item["boxes"])
+
+# persist/clear the on-disk draft so navigating away (or a crash) never loses unsaved work
+box_hash = hashlib.blake2b(json.dumps(boxes, sort_keys=True).encode(), digest_size=6).hexdigest()
+written = ss.setdefault("_draft_written", {})
+try:
+    if dirty and written.get(key) != box_hash:
+        store.save_draft(dataset, item_id, boxes, rev, draft["origin"], {k: v for k, v in draft.items() if k.startswith("proposal_")})
+        written[key] = box_hash
+    elif not dirty and key in written:
+        store.discard_draft(dataset, item_id)
+        written.pop(key, None)
+except (OSError, TimeoutError) as exc:
+    st.warning(f"초안을 디스크에 보관하지 못했습니다: {exc}")
+
+st.caption(f"{item['width']}×{item['height']} / 원본 프레임 {item['frame_index']} / {item['timestamp_ms'] / 1000:.3f}초 · 박스 {len(boxes)}개")
+if dirty:
+    st.warning("저장하지 않은 편집이 있습니다. 다른 프레임으로 이동해도 초안으로 보관되지만 **정답으로 확정되지는 않습니다.** 아래에서 저장하세요.")
+
+# ------------------------------------------------------------------ cancel / save
+if st.button("편집 취소 (저장된 상태로 되돌리기)", disabled=not dirty and draft["origin"] != "yolo_proposal"):
+    store.discard_draft(dataset, item_id)
+    written.pop(key, None)
+    drafts_state[key] = {"boxes": json.loads(json.dumps(item["boxes"])), "origin": "saved" if item.get("reviewed") else "record",
+                         "revision": draft["revision"] + 1}
+    st.rerun()
+
+confirmed = st.checkbox("자동 제안·AI 메모의 누락과 오탐을 포함해 대상 전체를 확인했습니다 (객체가 없는 경우도 확인)", key=f"confirm_{key}_{draft['revision']}_{box_hash}")
+allow_overwrite = True
+if state == store.HUMAN:
+    allow_overwrite = st.checkbox("이미 사용자가 확인한 정답을 수정합니다 (저장 전 자동 백업)", key=f"overwrite_{key}")
+b1, b2 = st.columns(2)
+want_save = b1.button("정답 저장·확인 완료", type="primary", disabled=not (confirmed and allow_overwrite))
+want_next = b2.button("저장하고 다음 미확인으로", disabled=not (confirmed and allow_overwrite))
+if want_save or want_next:
     try:
-        validate_boxes(boxes,item['width'],item['height'])
-        # Re-read to avoid dropping other frames saved since this page was rendered.
-        latest=json.loads(annotation_path.read_text(encoding='utf-8'))
-        record=next(i for i in latest['images'] if i['id']==item['id'])
-        record['boxes']=boxes
-        record['reviewed']=True
-        if draft['origin']=='yolo_proposal':
-            record['annotation_method']='model_assisted_human_review'
-            record['proposal_metadata']={k:v for k,v in draft.items() if k.startswith('proposal_')}
-        else:
-            record['annotation_method']='model_assisted_human_review' if record.get('annotation_method')=='ai_visual_review' or record.get('proposal_metadata') else 'manual_review'
-        record['human_verified']=True
-        record['review_status']='human_confirmed'
-        temp=annotation_path.with_suffix('.json.tmp')
-        with temp.open('x',encoding='utf-8') as f:
-            json.dump(latest,f,ensure_ascii=False,indent=2)
-        os.replace(temp,annotation_path)
-        st.success('저장했습니다. 다음 프레임을 선택하세요.')
-    except (ValueError,OSError) as exc:
+        validate_boxes(boxes, item["width"], item["height"])
+        meta = {k: v for k, v in draft.items() if k.startswith("proposal_")} if draft["origin"] == "yolo_proposal" else None
+        _, backup_path = store.save_frame(dataset, item_id, boxes, expected_revision=rev, proposal_meta=meta,
+                                          allow_human_overwrite=allow_overwrite)
+        store.discard_draft(dataset, item_id)
+        written.pop(key, None)
+        ss["_flash"] = f"저장했습니다. (백업: {backup_path.name})"
+        if want_next:
+            ss["_goto"] = store.next_unconfirmed(store.load(dataset)["images"], item_id)
+        st.rerun()
+    except store.SaveConflict as exc:
         st.error(str(exc))
-st.download_button('현재 정답 JSON 백업',annotation_path.read_bytes(),file_name='annotations.json',mime='application/json')
+    except (store.OverwriteNotAllowed, ValueError, KeyError, OSError, TimeoutError) as exc:
+        st.error(str(exc))
+
+st.download_button("현재 정답 JSON 백업", annotation_path.read_bytes(), file_name="annotations.json", mime="application/json")

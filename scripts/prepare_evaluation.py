@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cv2
 
+from dashcam_cv import paths
 from scripts.batch_compare import DEFAULT_SAMPLES, sample_indices, file_hash
 from dashcam_cv.evaluation import TARGET_CLASSES
 from dashcam_cv.video import scan_timeline, iter_timed_frames
@@ -53,8 +54,8 @@ def prepare(samples, output, count=10):
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--samples-dir',type=Path,default=Path('data/input/web_samples'))
-    p.add_argument('--output',type=Path,default=Path('data/output/evaluation_40'))
+    p.add_argument('--samples-dir',type=Path,default=paths.samples_dir())
+    p.add_argument('--output',type=Path,default=paths.default_dataset())
     p.add_argument('--count',type=int,default=10)
     a=p.parse_args()
     if a.count < 1:

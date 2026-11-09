@@ -73,9 +73,10 @@ class EvaluationTests(unittest.TestCase):
             item={'id':'test','image':'images/test.png','image_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
                   'width':64,'height':48,'reviewed':True,'boxes':[truth],'frame_index':0,'timestamp_ms':0}
             (root/'annotations.json').write_text(json.dumps({'images':[item]}),encoding='utf-8')
-            result=SimpleNamespace(paths={'original':SimpleNamespace(detections=[{**truth,'confidence':.9}],preprocess_ms=0,detect_ms=1)})
+            result=SimpleNamespace(input_hash='h',paths={'original':SimpleNamespace(detections=[{**truth,'confidence':.9}],preprocess_ms=0,detect_ms=1)})
             args=argparse.Namespace(dataset=root,paths=['original'],iou=.5,confidence=.25,imgsz=640,model='fake.pt')
-            with patch('scripts.evaluate_annotations.PretrainedDetector',return_value=FakeDetector()), patch('scripts.evaluate_annotations.compare_frame',return_value=result):
+            # evaluation logic moved to dashcam_cv.eval_runner (scripts/evaluate_annotations.py is now a thin CLI)
+            with patch('dashcam_cv.eval_runner.PretrainedDetector',return_value=FakeDetector()), patch('dashcam_cv.eval_runner.compare_frame',return_value=result):
                 evaluate(args)
             report=json.loads(next(root.glob('evaluation_*/evaluation.json')).read_text(encoding='utf-8'))
             row=next(r for r in report['metrics'] if r['class']=='car')

@@ -11,6 +11,7 @@ from ultralytics import YOLO
 from .device import select_device
 
 DEFAULT_IMGSZ = 640
+DEFAULT_MODEL = "yolo11n.pt"
 
 
 def synchronize(device: torch.device) -> None:
@@ -24,7 +25,7 @@ def synchronize(device: torch.device) -> None:
 class PretrainedDetector:
     """Run prediction with downloaded pretrained weights; no training methods exposed."""
 
-    def __init__(self, model_name: str = "yolo11n.pt") -> None:
+    def __init__(self, model_name: str = DEFAULT_MODEL) -> None:
         started = time.perf_counter()
         self.model_name = model_name
         self.device = select_device()
