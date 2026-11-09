@@ -43,12 +43,12 @@ def _load_image(path: str, mtime_ns: int) -> np.ndarray:
     return cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
 
 
-def _draw_case(img: np.ndarray, item: dict, rec: dict) -> np.ndarray:
+def _draw_case(img: np.ndarray, boxes: list, rec: dict) -> np.ndarray:
     out = img.copy()
     thick = max(2, round(max(out.shape[:2]) / 500))
     for c, m in rec["matches"].items():
         for p, g, _ in m["tp"]:
-            cv2.rectangle(out, tuple(item["boxes"][g]["xyxy"][:2]), tuple(item["boxes"][g]["xyxy"][2:]), COLORS["gt_matched"], thick)
+            cv2.rectangle(out, tuple(boxes[g]["xyxy"][:2]), tuple(boxes[g]["xyxy"][2:]), COLORS["gt_matched"], thick)
             b = rec["predictions"][p]["xyxy"]
             cv2.rectangle(out, tuple(b[:2]), tuple(b[2:]), COLORS["tp"], thick)
         for p in m["fp"]:
@@ -56,13 +56,13 @@ def _draw_case(img: np.ndarray, item: dict, rec: dict) -> np.ndarray:
             cv2.rectangle(out, tuple(b[:2]), tuple(b[2:]), COLORS["fp"], thick)
             cv2.putText(out, f"FP {c} {rec['predictions'][p]['confidence']:.2f}", (b[0], max(12, b[1] - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, COLORS["fp"], 1, cv2.LINE_AA)
         for g in m["fn"]:
-            b = item["boxes"][g]["xyxy"]
+            b = boxes[g]["xyxy"]
             cv2.rectangle(out, tuple(b[:2]), tuple(b[2:]), COLORS["fn"], thick)
             cv2.putText(out, f"FN {c}", (b[0], max(12, b[1] - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, COLORS["fn"], 1, cv2.LINE_AA)
     return out
 
 
-def _case_list(item: dict, rec: dict) -> list[dict]:
+def _case_list(boxes: list, rec: dict) -> list[dict]:
     rows = []
     for c, m in rec["matches"].items():
         for p, g, o in m["tp"]:
@@ -70,7 +70,7 @@ def _case_list(item: dict, rec: dict) -> list[dict]:
         for p in m["fp"]:
             rows.append({"type": "FP", "class": c, "box": rec["predictions"][p]["xyxy"], "detail": f"conf {rec['predictions'][p]['confidence']:.2f} (정답과 매칭되지 않음)"})
         for g in m["fn"]:
-            rows.append({"type": "FN", "class": c, "box": item["boxes"][g]["xyxy"], "detail": "정답 박스가 탐지되지 않음"})
+            rows.append({"type": "FN", "class": c, "box": boxes[g]["xyxy"], "detail": "정답 박스가 탐지되지 않음"})
     return rows
 
 
@@ -169,35 +169,64 @@ def render_evaluation_tab(get_detector: Callable[[], PretrainedDetector]) -> Non
         rp = Path(p)
         try:
             r = _load_report(p, rp.stat().st_mtime_ns)
-            return f"{rp.parent.name} · {r.get('title', '?')} · {r.get('status')}"
+            return f"{rp.parent.name} · {eval_runner.report_title(r)} · {r.get('status')}"
         except (OSError, ValueError):
             return rp.parent.name
 
     picked = st.selectbox("결과 선택 (최신순)", names, index=idx, format_func=fmt, key="ev_pick")
-    report = _load_report(picked, Path(picked).stat().st_mtime_ns)
+    try:
+        report = _load_report(picked, Path(picked).stat().st_mtime_ns)
+    except (OSError, ValueError) as exc:
+        st.error(f"이 결과 파일을 읽을 수 없습니다 ({Path(picked).parent.name}): {exc}")
+        return
+    problem = eval_runner.validate_report(report)
+    if problem:
+        st.error(f"이 결과는 형식이 올바르지 않아 표시하지 않습니다 ({Path(picked).parent.name}): {problem}")
+        return
     # A result only counts as "current" if labels, images, presets AND the settings shown above still match it.
-    current_settings = {"model": report["settings"]["model"], "device": report["settings"]["device"], "imgsz": imgsz, "confidence": conf}
-    reasons = eval_runner.staleness(report, dataset, current_settings=current_settings)
+    st_ = report.get("settings") or {}
+    current_settings = {"model": st_.get("model"), "device": st_.get("device"), "imgsz": imgsz, "confidence": conf}
+    try:
+        reasons = eval_runner.staleness(report, dataset, current_settings=current_settings)
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        reasons = [f"이 결과가 현재 정답과 일치하는지 확인할 수 없습니다 ({type(exc).__name__})."]
     if abs(report.get("iou", iou_thr) - iou_thr) > 1e-9:
         reasons.append("화면의 IoU 기준이 이 결과와 다릅니다.")
     if reasons:
         st.error("이 결과는 현재 정답·설정과 일치하지 않아 **현재 결과로 사용할 수 없습니다.**\n\n- " + "\n- ".join(reasons))
         if not st.checkbox("그래도 이전 결과를 확인합니다 (현재 결과 아님)", key=f"ev_stale_{picked}"):
             return
-    _show_report(report, Path(picked).parent, images)
+    try:
+        _show_report(report, Path(picked).parent, images, past=bool(reasons))
+    except (KeyError, TypeError, IndexError, ValueError, OSError) as exc:
+        st.error(f"이 결과를 표시하는 중 문제가 생겨 중단했습니다 ({type(exc).__name__}: {exc}). 다른 결과는 계속 볼 수 있습니다.")
 
 
-def _show_report(report: dict, folder: Path, images: list[dict]) -> None:
-    (st.warning if report["is_preliminary"] else st.success)(f"**{report['title']}**")
+def _show_report(report: dict, folder: Path, images: list[dict], *, past: bool = False) -> None:
+    prelim = eval_runner.report_is_preliminary(report)
+    (st.warning if prelim else st.success)(f"**{eval_runner.report_title(report)}**")
+    if past:
+        st.warning("아래는 **과거 기록**입니다. 현재 정답·설정으로 다시 계산한 값이 아닙니다.")
     if report.get("scope_warning"):
         st.warning(report["scope_warning"])
+    elif eval_runner.report_ai_included(report) and report.get("mode") == eval_runner.FULL:
+        st.warning("모든 프레임을 사용했지만 일부 정답이 AI 참고 라벨이라 예비 결과입니다.")
     if report.get("reference_warning"):
         st.error(report["reference_warning"])
-    if report.get("protocol_warning"):
-        st.warning(report["protocol_warning"])
+    elif eval_runner.report_ai_included(report):
+        st.error("AI 육안 검토 참고 라벨이 포함되어 있습니다. 사람이 검증한 정답 기반 결과가 아닙니다.")
+    proto_state, proto_msg = eval_runner.report_protocol(report)
+    if proto_msg:
+        st.warning(proto_msg)
     if report["status"] != "completed":
-        st.error(f"상태: {report['status']} — {report.get('error')} (완료 {report['frames_completed']}/{report['frames_planned']}장)")
+        st.error(f"상태: {report['status']} — {report.get('error')} (완료 {report.get('frames_completed')}/{report.get('frames_planned')}장)")
     st.caption(report["claim_limits"])
+    show_numbers = True
+    if proto_state != "current":
+        label = "이전 기준·기준 미상 결과의 성능 표를 표시합니다 (현재 기준 성능이 아님)"
+        show_numbers = st.checkbox(label, key=f"ev_legacy_{folder.name}")
+        if not show_numbers:
+            st.info("라벨 기준이 현재 기준('보이는 모든 대상')이 아니거나 기록되지 않아 성능 표를 기본으로 숨겼습니다. 사용·제외 프레임, 시간, 재현 정보는 아래에서 볼 수 있습니다.")
     sel = report["selection"]
     a, b = st.columns(2)
     a.metric("사용 프레임", f"{sel['frames_used']} / {sel['frames_in_dataset']}")
@@ -207,28 +236,29 @@ def _show_report(report: dict, folder: Path, images: list[dict]) -> None:
         st.write("제외:", [f"{e['id']} ({e['reason']})" for e in sel["excluded"]] or "없음")
         st.write("영상별:", sel["by_video"], "· 작성 방법:", sel["annotation_methods"])
 
-    rows = report["metrics"]
-    gt = report["ground_truth"]["class_gt_counts"]
-    st.markdown("**전체(micro)**")
-    micro = [{"경로": PATH_LABELS.get(r["path"], r["path"]), "정답 수": r["gt_count"], "TP": r["tp"], "FP": r["fp"], "FN": r["fn"],
-              "Precision": _pct(r["precision"]), "Recall": _pct(r["recall"]), "F1": _pct(r["f1"])} for r in rows if r["class"] == "all_micro"]
-    st.dataframe(micro, hide_index=True, width="stretch")
+    if show_numbers:
+        rows = report["metrics"]
+        gt = report["ground_truth"]["class_gt_counts"]
+        st.markdown("**전체(micro)**")
+        micro = [{"경로": PATH_LABELS.get(r["path"], r["path"]), "정답 수": r["gt_count"], "TP": r["tp"], "FP": r["fp"], "FN": r["fn"],
+                  "Precision": _pct(r["precision"]), "Recall": _pct(r["recall"]), "F1": _pct(r["f1"])} for r in rows if r["class"] == "all_micro"]
+        st.dataframe(micro, hide_index=True, width="stretch")
 
-    st.markdown("**클래스별**")
-    missing = report["ground_truth"]["classes_without_ground_truth"]
-    if missing:
-        st.info("정답이 한 개도 없는 클래스는 **성능 미확인**입니다 (Recall 계산 불가). 이 클래스의 FP는 '정답에 없는데 탐지됨'의 개수로만 참고하세요: " + ", ".join(missing))
-    per_class = []
-    for r in rows:
-        if r["class"] == "all_micro":
-            continue
-        if r["status"] == "no_ground_truth" and not r["fp"]:
-            continue
-        unknown = r["status"] == "no_ground_truth"
-        per_class.append({"클래스": r["class"], "경로": PATH_LABELS.get(r["path"], r["path"]), "정답 수": r["gt_count"], "TP": r["tp"], "FP": r["fp"], "FN": r["fn"],
-                          "Precision": "성능 미확인" if unknown else _pct(r["precision"]), "Recall": "성능 미확인" if unknown else _pct(r["recall"]),
-                          "F1": "성능 미확인" if unknown else _pct(r["f1"])})
-    st.dataframe(per_class, hide_index=True, width="stretch")
+        st.markdown("**클래스별**")
+        missing = report["ground_truth"]["classes_without_ground_truth"]
+        if missing:
+            st.info("정답이 한 개도 없는 클래스는 **성능 미확인**입니다 (Recall 계산 불가). 이 클래스의 FP는 '정답에 없는데 탐지됨'의 개수로만 참고하세요: " + ", ".join(missing))
+        per_class = []
+        for r in rows:
+            if r["class"] == "all_micro":
+                continue
+            if r["status"] == "no_ground_truth" and not r["fp"]:
+                continue
+            unknown = r["status"] == "no_ground_truth"
+            per_class.append({"클래스": r["class"], "경로": PATH_LABELS.get(r["path"], r["path"]), "정답 수": r["gt_count"], "TP": r["tp"], "FP": r["fp"], "FN": r["fn"],
+                              "Precision": "성능 미확인" if unknown else _pct(r["precision"]), "Recall": "성능 미확인" if unknown else _pct(r["recall"]),
+                              "F1": "성능 미확인" if unknown else _pct(r["f1"])})
+        st.dataframe(per_class, hide_index=True, width="stretch")
 
     st.markdown("**처리 시간 (ms)** — 첫 프레임과 이후 프레임을 분리했습니다. 전처리는 CPU(OpenCV), 탐지는 장치 동기화 후 측정한 predict() 전체입니다.")
     trows = []
@@ -249,22 +279,46 @@ def _show_report(report: dict, folder: Path, images: list[dict]) -> None:
 
     st.subheader("3. 같은 프레임의 오탐·미검출 사례")
     st.caption("초록=정답(매칭됨) · 하늘색=TP 예측 · 빨강=FP(오탐/정답 없음) · 주황=FN(미검출 정답). 확대 보기는 사례를 골라 주변을 크게 봅니다.")
+    if not show_numbers:
+        st.info("성능 표와 같은 이유로 사례 보기도 숨겼습니다. 위 체크박스로 이전 기록을 확인할 수 있습니다.")
+        return
     by_id = {i["id"]: i for i in images}
+    gt_boxes, gt_note = eval_runner.case_ground_truth(report, by_id)
+    if gt_boxes is None:
+        st.warning(gt_note)
+        return
+    st.caption(gt_note)
     c1, c2 = st.columns(2)
     path_name = c1.selectbox("경로", report["paths"], format_func=lambda p: PATH_LABELS.get(p, p), key="ev_case_path")
     frame_id = c2.selectbox("프레임", report["selection"]["frame_ids_used"], key="ev_case_frame")
     rec = next((r for r in report["frames"] if r["image_id"] == frame_id and r["path"] == path_name), None)
-    if rec is None or frame_id not in by_id:
+    if rec is None or frame_id not in by_id or frame_id not in gt_boxes:
         st.info("이 프레임의 기록이 없습니다.")
         return
     item = by_id[frame_id]
     img_path = folder.parent / item["image"]
-    img = _load_image(str(img_path), img_path.stat().st_mtime_ns)
-    cases = _case_list(item, rec)
+    try:
+        if eval_runner._cached_file_hash(img_path) != report["ground_truth"]["image_sha256"].get(frame_id):
+            st.warning("이 프레임의 이미지가 결과 생성 이후 바뀌어 사례 겹쳐 보기를 제한합니다.")
+            return
+        img = _load_image(str(img_path), img_path.stat().st_mtime_ns)
+    except OSError as exc:
+        st.warning(f"이미지를 읽을 수 없어 사례 겹쳐 보기를 표시하지 않습니다: {exc}")
+        return
+    if img is None:
+        st.warning("이미지를 디코딩할 수 없어 사례 겹쳐 보기를 표시하지 않습니다.")
+        return
+    boxes = gt_boxes[frame_id]
+    try:
+        cases = _case_list(boxes, rec)
+        _draw_case(img, boxes, rec)  # fail early (inconsistent indices) instead of mid-render
+    except (IndexError, KeyError, TypeError):
+        st.warning("이 결과의 매칭 기록이 정답 박스 목록과 맞지 않아 사례 겹쳐 보기를 표시하지 않습니다.")
+        return
     counts = {t: sum(1 for c_ in cases if c_["type"] == t) for t in ("TP", "FP", "FN")}
     st.write(f"TP {counts['TP']} · FP {counts['FP']} · FN {counts['FN']} · 전처리 {rec['preprocess_ms']:.0f} ms · 탐지 {rec['predict_ms']:.1f} ms")
     pick = st.selectbox("확대해서 볼 사례", ["전체 화면"] + [f"{i + 1}. {c_['type']} {c_['class']} · {c_['detail']}" for i, c_ in enumerate(cases)], key="ev_case_pick")
-    canvas = _draw_case(img, item, rec)
+    canvas = _draw_case(img, boxes, rec)
     if pick != "전체 화면":
         canvas = _crop(canvas, cases[int(pick.split(".")[0]) - 1]["box"])
     st.image(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB), caption=f"{frame_id} · {PATH_LABELS.get(path_name, path_name)}")

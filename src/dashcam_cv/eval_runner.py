@@ -94,12 +94,58 @@ def selection_summary(images: list[dict], selected: list[dict], excluded: list[d
     }
 
 
-def gt_record(item: dict) -> dict:
-    return {k: item.get(k) for k in ("id", "image_sha256", "boxes", "reviewed", "annotation_method", "human_verified")}
+SCHEMA_VERSION = 3  # 3: fingerprint includes label_protocol; reports carry a ground-truth snapshot; AI inclusion forces "preliminary"
+FULL_AI_PREFIX = "evaluation_full_ai_included"
+FULL_AI_TITLE = "예비 평가 (AI 참고 라벨 포함, 전체 범위) — 사람이 검증한 정답 기반 결과가 아님"
+_LEGACY_GT_KEYS = ("id", "image_sha256", "boxes", "reviewed", "annotation_method", "human_verified")  # schema <= 2
 
 
-def subset_fingerprint(items: list[dict]) -> str:
-    return provenance.canonical_sha256([gt_record(i) for i in items])
+def gt_record(item: dict, *, legacy: bool = False) -> dict:
+    """Fields that identify a frame's ground truth. ``legacy`` reproduces the schema<=2 form for old reports."""
+    rec = {k: item.get(k) for k in _LEGACY_GT_KEYS}
+    if not legacy:
+        rec["label_protocol"] = item.get("label_protocol")  # None = recorded before the all-visible rule
+    return rec
+
+
+def subset_fingerprint(items: list[dict], *, legacy: bool = False) -> str:
+    return provenance.canonical_sha256([gt_record(i, legacy=legacy) for i in items])
+
+
+def snapshot_boxes(items: list[dict]) -> dict:
+    """Ground-truth boxes as they were when the evaluation ran (match indices refer to these lists)."""
+    return {i["id"]: [{"class": b["class"], "xyxy": list(b["xyxy"])} for b in i["boxes"]] for i in items}
+
+
+# ---- interpreting saved reports (works for every schema version, never raises on old/odd content)
+def report_ai_included(report: dict) -> bool:
+    sel = report.get("selection") if isinstance(report.get("selection"), dict) else {}
+    src = sel.get("by_label_source") if isinstance(sel.get("by_label_source"), dict) else {}
+    return bool(report.get("ai_reference_included")) or bool(src.get("ai_reference"))
+
+
+def report_is_preliminary(report: dict) -> bool:
+    return bool(report.get("is_preliminary")) or report.get("mode") != FULL or report_ai_included(report)
+
+
+def report_title(report: dict) -> str:
+    if report.get("mode") == FULL and report_ai_included(report):
+        return FULL_AI_TITLE
+    return report.get("title") or "?"
+
+
+def report_protocol(report: dict) -> tuple[str, str | None]:
+    """('current'|'legacy'|'unknown', message). 'unknown' = the report recorded no label protocol (older format)."""
+    sel = report.get("selection") if isinstance(report.get("selection"), dict) else {}
+    proto = sel.get("label_protocol")
+    if not isinstance(proto, dict):
+        return "unknown", ("이 결과는 라벨 기준이 기록되기 전 형식입니다. **이전 기준 또는 기준 미상**의 정답으로 계산되어, 작은 원거리 객체가 라벨링되지 않았다면 "
+                           "FP가 과대 집계될 수 있습니다. 현재 기준('보이는 모든 대상')의 성능으로 사용하지 마세요.")
+    legacy = proto.get("legacy", 0)
+    if legacy:
+        return "legacy", (f"{legacy}장은 '보이는 모든 대상 라벨링' 기준이 정해지기 전에 확인한 프레임입니다. 먼 작은 객체가 라벨링되지 않았을 수 있어 "
+                          "FP가 과대 집계될 수 있습니다. 재확인 후 다시 평가하세요.")
+    return "current", None
 
 
 def verify_items(dataset: Path, items: list[dict]) -> None:
@@ -173,7 +219,10 @@ def run_evaluation(
     detector = detector or PretrainedDetector(model)
     settings = DetectionSettings.from_detector(detector, imgsz, confidence)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
-    out = dataset / f"{MODE_PREFIX[mode]}_{stamp}"
+    ai_included = any(store.label_state(i) == store.AI_REFERENCE for i in selected)
+    full_ai = mode == FULL and ai_included  # every frame reviewed, but some labels are AI-reference: still preliminary
+    prefix = FULL_AI_PREFIX if full_ai else MODE_PREFIX[mode]
+    out = dataset / f"{prefix}_{stamp}"
     out.mkdir(exist_ok=False)
 
     gt_counts = Counter(b["class"] for i in selected for b in i["boxes"])
@@ -224,13 +273,16 @@ def run_evaluation(
                   "by_video": {v: {"preprocess": _stats(pre[n][v]), "detect": _stats(det[n][v])} for v in pre[n]}} for n in configs}
     summary = selection_summary(images, selected, excluded)
     report = {
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION,
         "status": status, "error": error, "frames_completed": len(done_ids), "frames_planned": len(selected),
-        "mode": mode, "title": MODE_TITLES[mode],
-        "is_preliminary": mode != FULL,
+        "mode": mode, "title": FULL_AI_TITLE if full_ai else MODE_TITLES[mode],
+        "result_kind": "full_ai_included" if full_ai else mode,
+        "is_preliminary": mode != FULL or ai_included,
         "claim_limits": NOT_CLAIMS,
-        "scope_warning": None if mode == FULL else f"전체 {len(images)}장 중 {summary['frames_used']}장만 사용한 예비 평가입니다. 전체 {len(images)}장의 성능으로 표현하지 마세요.",
-        "ai_reference_included": summary["by_label_source"]["ai_reference"] > 0,
+        "scope_warning": (f"전체 {len(images)}장을 모두 사용했지만 일부 정답이 AI 참고 라벨이라 예비 결과입니다. 사람이 검증한 전체 평가가 아닙니다." if full_ai
+                          else None if mode == FULL
+                          else f"전체 {len(images)}장 중 {summary['frames_used']}장만 사용한 예비 평가입니다. 전체 {len(images)}장의 성능으로 표현하지 마세요."),
+        "ai_reference_included": ai_included,
         "reference_warning": ("AI 육안 검토 참고 라벨이 포함되어 있습니다. 사람이 검증한 정답 기반 결과가 아닙니다. "
                               "이 라벨은 YOLO 제안을 AI가 수정해 만든 것이라 YOLO 결과(특히 원본 경로)에 유리하게 치우칠 수 있어, 경로 간 비교가 독립적이지 않습니다.")
                              if summary["by_label_source"]["ai_reference"] else None,
@@ -242,6 +294,8 @@ def run_evaluation(
         "ground_truth": {"annotations_sha256": provenance.file_sha256(dataset / "annotations.json"),
                          "subset_sha256": subset_fingerprint(selected),
                          "image_sha256": {i["id"]: i["image_sha256"] for i in selected},
+                         "label_protocol_by_frame": {i["id"]: i.get("label_protocol") for i in selected},
+                         "boxes_snapshot": snapshot_boxes(selected),
                          "class_gt_counts": {c: gt_counts.get(c, 0) for c in TARGET_CLASSES},
                          "classes_without_ground_truth": [c for c in TARGET_CLASSES if gt_counts.get(c, 0) == 0]},
         "settings": asdict(settings), "iou": iou, "paths": list(configs),
@@ -283,8 +337,15 @@ def staleness(report: dict, dataset: Path, *, current_settings: dict | None = No
     if missing:
         return reasons + [f"정답 파일에서 사라진 프레임이 있습니다: {missing[:3]}"]
     used = [by_id[i] for i in ids]
-    if subset_fingerprint(used) != report.get("ground_truth", {}).get("subset_sha256"):
-        reasons.append("평가에 사용한 정답(박스·확인 상태)이 결과 생성 이후 바뀌었습니다.")
+    legacy_fp = int(report.get("schema_version") or 1) < 3  # older reports were fingerprinted without label_protocol
+    if subset_fingerprint(used, legacy=legacy_fp) != report.get("ground_truth", {}).get("subset_sha256"):
+        reasons.append("평가에 사용한 정답(박스·확인 상태·라벨 기준)이 결과 생성 이후 바뀌었습니다.")
+    state, _ = report_protocol(report)
+    if state == "unknown" and any(store.protocol_status(i) == "current" for i in used):
+        reasons.append("이 결과는 라벨 기준이 기록되지 않은 형식인데, 현재 정답에는 새 기준('보이는 모든 대상')으로 확인한 프레임이 있어 같은 정답으로 볼 수 없습니다.")
+    rule = (report.get("label_protocol") or {}).get("current_rule") if isinstance(report.get("label_protocol"), dict) else None
+    if rule is not None and rule != store.LABEL_PROTOCOL:
+        reasons.append(f"결과는 라벨 규칙 '{rule}' 시점의 것이고 현재 규칙은 '{store.LABEL_PROTOCOL}'입니다.")
     for i in used:
         path = dataset / i["image"]
         try:
@@ -300,3 +361,47 @@ def staleness(report: dict, dataset: Path, *, current_settings: dict | None = No
     if current_settings is not None and current_settings != report.get("settings"):
         reasons.append("화면의 모델·imgsz·신뢰도 설정이 이 결과와 다릅니다.")
     return reasons
+
+
+# --------------------------------------------------------------------------- loading saved reports safely
+_REQUIRED = {
+    "": ("status", "mode", "selection", "ground_truth", "metrics", "frames", "paths", "settings", "timing", "provenance", "claim_limits"),
+    "selection": ("frames_used", "frames_in_dataset", "frame_ids_used", "excluded", "by_video", "by_label_source", "annotation_methods"),
+    "ground_truth": ("class_gt_counts", "classes_without_ground_truth", "image_sha256", "subset_sha256"),
+}
+
+
+def validate_report(report) -> str | None:
+    """None if the report has what the results screen reads, else a short reason (never raises)."""
+    if not isinstance(report, dict):
+        return "보고서 형식이 올바르지 않습니다."
+    for section, keys in _REQUIRED.items():
+        node = report if not section else report.get(section)
+        if not isinstance(node, dict):
+            return f"'{section}' 항목이 없습니다."
+        missing = [k for k in keys if k not in node]
+        if missing:
+            return f"필수 항목이 없습니다: {', '.join((section + '.' + k) if section else k for k in missing)}"
+    if not isinstance(report["selection"]["by_label_source"], dict) or not isinstance(report["metrics"], list) or not isinstance(report["frames"], list):
+        return "보고서 항목의 형식이 올바르지 않습니다."
+    return None
+
+
+def case_ground_truth(report: dict, current_by_id: dict) -> tuple[dict | None, str | None]:
+    """Ground-truth boxes to use when overlaying FP/FN cases of a saved report.
+
+    Returns (``{frame_id: boxes}``, note) or (None, reason) when the case view must be restricted.
+    New reports carry the boxes as they were at evaluation time; older ones can only use the current labels
+    when those are provably unchanged.
+    """
+    snap = report.get("ground_truth", {}).get("boxes_snapshot")
+    if isinstance(snap, dict):
+        return snap, "평가 시점에 저장된 정답 스냅샷을 사용합니다."
+    ids = report.get("selection", {}).get("frame_ids_used", [])
+    if any(i not in current_by_id for i in ids):
+        return None, "이 결과에는 정답 스냅샷이 없고, 사용한 프레임이 현재 정답 파일에서 사라졌습니다."
+    legacy_fp = int(report.get("schema_version") or 1) < 3
+    if subset_fingerprint([current_by_id[i] for i in ids], legacy=legacy_fp) == report.get("ground_truth", {}).get("subset_sha256"):
+        return {i: current_by_id[i]["boxes"] for i in ids}, "이 결과에는 정답 스냅샷이 없어, 정답이 바뀌지 않았음을 확인한 현재 정답을 사용합니다."
+    return None, ("이 결과에는 평가 시점의 정답 스냅샷이 없고 현재 정답이 결과 생성 이후 바뀌었습니다. 현재 박스로 사례를 겹쳐 그리면 잘못된 박스가 "
+                  "표시될 수 있어 사례 겹쳐 보기를 제한합니다. 위 수치는 과거 기록입니다.")

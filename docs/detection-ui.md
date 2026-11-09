@@ -86,3 +86,6 @@
 - 1080p 한 프레임의 NLM 화질 개선(balanced/night)이 약 3.9~4.0초(CPU)로 YOLO 탐지(약 7~8 ms)보다 수백 배 느립니다. `fast_*`(bilateral)는 같은 프레임에서 약 0.04초였습니다(Kose 1080p 미리보기, 이 PC 1회 측정). 단 알고리즘이 달라 결과도 다르며, 품질·탐지 결과 동등성은 검증하지 않았습니다.
 - 보행자·자전거·오토바이의 실제 존재는 라벨이 없어 확인하지 않았습니다. YOLO 결과는 참고용입니다.
 - Mac(MPS)에서는 검증하지 않았습니다.
+
+### 평가 결과 재사용 보완 (이번 갱신)
+`eval_runner`: `report_*` 해석 함수, `validate_report`, `case_ground_truth`, 스키마 3(정답 식별자에 `label_protocol`, 정답 스냅샷, AI 포함 시 예비 처리). `eval_ui`: 기준 미상 결과의 표 숨김, 과거 기록 표시, 사례 보기 제한, 손상 보고서 처리. 자세한 규칙은 `docs/ground-truth-evaluation.md`. 회귀 테스트는 `tests/test_eval_report_reuse.py`.
