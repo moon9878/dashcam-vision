@@ -14,6 +14,14 @@
 | 정답 기반 예비 평가와 오탐·미검출 사례 보기 | `app.py` 정답 평가 탭, `scripts/evaluate_annotations.py` | 검증함 | **미검증** |
 | 여러 영상 일괄 비교 | `scripts/batch_compare.py` | 검증함 | **미검증** |
 
+## 다른 장비에서 이어하기
+
+최신 데스크톱 인계 브랜치는 `desktop-demo`입니다. Windows·Mac 설치, 상태 확인, 실행, 로컬 데이터 전달과 다음 경량화 작업은 [재개 안내](docs/CONTINUE.md)를 먼저 읽으세요. `python scripts/resume.py --check`로 현재 장비 상태를 확인할 수 있습니다. Mac 실행은 아직 미검증입니다.
+
+## 독립 데스크톱 시연판
+
+브라우저 없이 별도 창에서 원본·개선 영상 비교, 자동 탐지, 재생·일시정지와 결과 저장을 사용할 수 있습니다. 개발 환경 실행은 `.\.venv\Scripts\python.exe desktop.py`이며, 추가 설치·EXE 빌드와 제한 사항은 [데스크톱 안내](docs/desktop-demo.md)를 참고하세요. 정답 확인·평가는 기존 Streamlit 앱에서 사용합니다.
+
 ## 처음부터 따라 하기 (Windows)
 
 PowerShell에서 프로젝트 폴더로 이동해 순서대로 실행합니다. 모든 명령은 프로젝트 폴더(저장소 루트)에서 실행합니다.
