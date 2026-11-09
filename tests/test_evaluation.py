@@ -44,6 +44,9 @@ class EvaluationTests(unittest.TestCase):
             (root/'annotations.json').write_text(json.dumps({'images':[{'reviewed':False}]}))
             with self.assertRaisesRegex(ValueError,'reviewed'):
                 load_reviewed(root)
+            (root/'annotations.json').write_text(json.dumps({'images':[{'reviewed':True,'annotation_method':'ai_visual_review'}]}))
+            with self.assertRaisesRegex(ValueError,'AI reference'):
+                load_reviewed(root)
 
     def test_rotation_is_single_and_uses_processed_ordinal(self):
         frame=np.zeros((48,64,3),np.uint8)

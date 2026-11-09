@@ -41,3 +41,9 @@ python -m scripts.evaluate_annotations --confidence 0.25 --iou 0.5
 `compare_frame`만 경로 순서를 회전합니다. `sequence_index`를 전달하면 원본 프레임 번호가 아닌 처리 순번으로 회전합니다. `iter_comparison`과 `batch_compare`는 처리 순번만 전달하며 자체 회전하지 않습니다. 프레임 간격이 경로 수의 배수여도 특정 경로가 계속 먼저 실행되지 않습니다. 단일 프레임 호출은 기존 index 기반 동작을 유지합니다.
 
 정답 파일의 기본값은 reviewed=false입니다. 실제 사람이 확인하기 전에는 40장 평가 수치가 생성되지 않습니다.
+
+## AI 육안 검토와 재확인
+
+AI가 원본·YOLO 제안을 직접 보고 수정한 항목은 `annotation_method=ai_visual_review`, `human_verified=false`로 기록합니다. 경계나 차종이 애매한 항목은 `review_status=needs_human_review`, `reviewed=false`로 남기며 화면에 사유를 표시합니다. 기본 화면은 재확인할 항목만 보여 주고 ‘모든 프레임 보기’로 전체를 볼 수 있습니다. 사용자가 저장하면 human_confirmed로 전환합니다.
+
+AI 참고 라벨이 포함된 결과를 인간 정답 기반 정확도로 제시하지 않습니다. 모든 항목의 reviewed=true 이후에도 AI 참고 라벨을 포함하려면 평가 명령에 `--allow-ai-reference`를 명시해야 합니다. 그 경우 JSON에 AI 참고 평가라는 경고와 라벨 작성 방법별 개수를 기록합니다. 미확인 프레임은 이 옵션으로도 평가할 수 없습니다.

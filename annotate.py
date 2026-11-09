@@ -30,8 +30,19 @@ data=json.loads(annotation_path.read_text(encoding='utf-8'))
 images=data['images']
 done=sum(bool(i['reviewed']) for i in images)
 st.progress(done/len(images),text=f'확인 완료: {done}/{len(images)}')
-selected=st.selectbox('프레임 선택',range(len(images)),format_func=lambda n:f"{'✓' if images[n]['reviewed'] else '○'} {n+1}. {images[n]['id']}")
+ai_count=sum(i['reviewed'] and i.get('annotation_method')=='ai_visual_review' for i in images)
+st.caption(f'사용자 확인 {done-ai_count}장 · AI 검토 참고 정답 {ai_count}장 · 재확인 필요 {len(images)-done}장')
+show_all=st.checkbox('모든 프레임 보기 (AI 검토 완료 포함)',value=False)
+choices=[n for n,i in enumerate(images) if show_all or not i['reviewed']]
+if not choices:
+    st.success('재확인할 프레임이 없습니다. 전체 보기를 켜면 저장된 정답을 볼 수 있습니다.')
+    st.stop()
+selected=st.selectbox('프레임 선택',choices,key='review_frame_selection',format_func=lambda n:f"{'✓ AI' if images[n].get('annotation_method')=='ai_visual_review' and images[n]['reviewed'] else '✓' if images[n]['reviewed'] else '○'} {n+1}. {images[n]['id']}")
 item=images[selected]
+if item.get('review_notes'):
+    st.warning('AI 검토 메모: '+item['review_notes'])
+if item.get('annotation_method')=='ai_visual_review':
+    st.caption('AI가 원본과 자동 제안을 보며 수정한 참고 라벨입니다. 사람이 확인한 정답과 구분됩니다.')
 path=(args.dataset/item['image']).resolve()
 if path.parent != (args.dataset/'images').resolve():
     st.error('잘못된 이미지 경로입니다.')
@@ -44,7 +55,8 @@ def load_proposer(model):
 auto = st.checkbox('프레임을 선택하면 자동 탐지 제안',value=True)
 confidence = st.slider('자동 제안 신뢰도',.05,.95,.25,.05)
 dataset_id = hashlib.blake2b(str(annotation_path).encode(),digest_size=8).hexdigest()
-draft_key = f"draft_{dataset_id}_{item['id']}"
+saved_revision=hashlib.blake2b(json.dumps({'boxes':item['boxes'],'reviewed':item['reviewed'],'status':item.get('review_status')},sort_keys=True).encode(),digest_size=8).hexdigest()
+draft_key = f"draft_{dataset_id}_{item['id']}_{saved_revision}"
 if draft_key not in st.session_state:
     st.session_state[draft_key] = {'boxes':item['boxes'],'origin':'saved' if item['reviewed'] else 'manual', 'revision':0}
 draft = st.session_state[draft_key]
@@ -84,7 +96,9 @@ if st.button('정답 저장·확인 완료',type='primary',disabled=not confirme
             record['annotation_method']='model_assisted_human_review'
             record['proposal_metadata']={k:v for k,v in draft.items() if k.startswith('proposal_')}
         else:
-            record.setdefault('annotation_method','manual_review')
+            record['annotation_method']='model_assisted_human_review' if record.get('annotation_method')=='ai_visual_review' or record.get('proposal_metadata') else 'manual_review'
+        record['human_verified']=True
+        record['review_status']='human_confirmed'
         temp=annotation_path.with_suffix('.json.tmp')
         with temp.open('x',encoding='utf-8') as f:
             json.dump(latest,f,ensure_ascii=False,indent=2)

@@ -15,10 +15,12 @@ from dashcam_cv.detector import PretrainedDetector
 from dashcam_cv.evaluation import TARGET_CLASSES, validate_boxes, score_frame, metrics
 
 
-def load_reviewed(dataset):
+def load_reviewed(dataset,allow_ai=False):
     data=json.loads((dataset/'annotations.json').read_text(encoding='utf-8'))
     if not data['images'] or any(i.get('reviewed') is not True for i in data['images']):
         raise ValueError('All frames must be explicitly reviewed before accuracy evaluation')
+    if not allow_ai and any(i.get('annotation_method')=='ai_visual_review' for i in data['images']):
+        raise ValueError('AI reference labels require human confirmation or explicit --allow-ai-reference; results are preliminary')
     for item in data['images']:
         path=(dataset/item['image']).resolve()
         if path.parent != (dataset/'images').resolve():
@@ -30,7 +32,7 @@ def load_reviewed(dataset):
 
 
 def evaluate(args):
-    data=load_reviewed(args.dataset)  # fail before loading/downloading model
+    data=load_reviewed(args.dataset,getattr(args,'allow_ai_reference',False))  # fail before loading/downloading model
     configs=preprocessors(args.paths)
     if not 0 < args.iou <= 1 or not 0 < args.confidence < 1:
         raise ValueError('Invalid IoU or confidence threshold')
@@ -69,6 +71,8 @@ def evaluate(args):
         w=csv.DictWriter(f,fieldnames=list(rows[0]));w.writeheader();w.writerows(rows)
     with (out/'evaluation.json').open('x',encoding='utf-8') as f:
         json.dump({'note':'Fixed-threshold precision/recall/F1, not mAP. Small related-frame evaluation set, not independent generalization evidence.',
+                   'reference_warning':'Includes AI-visual-review reference labels; not independently human-verified ground truth' if any(i.get('annotation_method')=='ai_visual_review' for i in data['images']) else None,
+                   'reference_methods':{method:sum(i.get('annotation_method','manual_review')==method for i in data['images']) for method in set(i.get('annotation_method','manual_review') for i in data['images'])},
                    'settings':asdict(settings),'iou':args.iou,
                    'annotations_sha256':hashlib.sha256((args.dataset/'annotations.json').read_bytes()).hexdigest(),
                    'enhancement_configs':{n:asdict(c) if c else None for n,c in configs.items()},
@@ -84,6 +88,7 @@ if __name__=='__main__':
     p.add_argument('--imgsz',type=int,default=640)
     p.add_argument('--confidence',type=float,default=.25)
     p.add_argument('--iou',type=float,default=.5)
+    p.add_argument('--allow-ai-reference',action='store_true',help='Explicitly allow AI-reviewed reference labels; produces preliminary results only')
     a=p.parse_args()
     try:
         evaluate(a)
