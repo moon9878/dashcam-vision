@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 import streamlit as st
 
+from dashcam_cv.compare_ui import render_compare_tab
 from dashcam_cv.detector import PretrainedDetector
 from dashcam_cv.device import device_summary
 from dashcam_cv.enhancement import enhance_frame
@@ -23,12 +24,18 @@ st.info(f"연산 장치: {summary['selected']} · {summary['name']}")
 
 @st.cache_resource(show_spinner="모델을 준비하는 중입니다...")
 def load_detector() -> PretrainedDetector:
-    return PretrainedDetector()
+    detector = PretrainedDetector()
+    detector.warmup()  # one-time GPU setup; kept out of per-frame timings
+    return detector
 
 
-confidence = st.sidebar.slider("탐지 신뢰도", 0.05, 0.95, 0.25, 0.05)
+confidence = st.sidebar.slider("탐지 신뢰도 (이미지·영상 탭)", 0.05, 0.95, 0.25, 0.05)
 
-image_tab, video_tab = st.tabs(["이미지", "영상"])
+image_tab, video_tab, compare_tab = st.tabs(["이미지", "영상", "원본·개선 비교"])
+
+# -------------------------------------------------------------- comparison
+with compare_tab:
+    render_compare_tab(load_detector)
 
 # ---------------------------------------------------------------- image
 with image_tab:
@@ -143,7 +150,7 @@ with video_tab:
                             result_state["totals"].items(), key=lambda kv: -kv[1]
                         )
                     ]
-                    st.dataframe(rows, hide_index=True, use_container_width=True)
+                    st.dataframe(rows, hide_index=True, width="stretch")
                 else:
                     st.write("탐지된 객체가 없습니다.")
                 out = Path(result_state["out_path"])
