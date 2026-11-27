@@ -1,0 +1,925 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>합성 화질 열화 실험: 단일·2차·교차 체인 개선 + YOLO26n</title>
+<style>
+  body { font: 14px/1.45 -apple-system, "Segoe UI", sans-serif; margin: 0; background: #14161a; color: #e6e8eb; }
+  header, section { padding: 10px 16px; }
+  header { background: #1d2026; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  select, button, input[type=range] { font: inherit; }
+  button { background: #2b3038; color: inherit; border: 1px solid #3a404a; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  button:hover { background: #343a44; }
+  select { background: #2b3038; color: inherit; border: 1px solid #3a404a; border-radius: 4px; padding: 3px 6px; }
+  .banner { padding: 8px 16px; margin: 0; }
+  .banner.info { background: #1f3a52; } .banner.warn { background: #5a4310; } .banner.err { background: #5c1d1d; }
+  .panels { display: flex; flex-wrap: wrap; gap: 12px; }
+  .panel { flex: 1 1 420px; min-width: 300px; background: #1d2026; border-radius: 6px; padding: 8px; }
+  .panel h3 { margin: 0 0 4px; font-size: 14px; } .panel .meta { color: #9aa3ae; font-size: 12px; min-height: 18px; }
+  canvas.view { width: 100%; background: #000; display: block; image-rendering: auto; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .controls input[type=range] { flex: 1 1 260px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .steps .arrow { color: #8a929c; }
+  .steps button.on, .tabs button.on { background: #3d6fb4; border-color: #3d6fb4; }
+  table { border-collapse: collapse; margin: 6px 0 10px; }
+  th, td { border: 1px solid #343a44; padding: 3px 9px; text-align: right; font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.sel td { background: #26354a; }
+  .note { color: #9aa3ae; font-size: 12px; margin: 2px 0; }
+  .muted { color: #8a929c; }
+  h4 { margin: 10px 0 2px; }
+  /* 통합 화면: 선택한 영상 종류(기존 캐시 / 최종 실험)에 맞는 컨트롤만 보인다 */
+  body:not(.mode-legacy) .only-legacy, body:not(.mode-final) .only-final { display: none !important; }
+  #source { max-width: min(92vw, 620px); }
+  .modebar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 6px 0; }
+  .tgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 10px; margin: 6px 0 12px; }
+  details.tcard { background: #181b20; border: 1px solid #2b3038; border-radius: 6px; padding: 4px 8px; min-width: 0; }
+  details.tcard > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+  details.tcard > summary .sub { color: #9aa3ae; font-weight: 400; font-size: 11px; margin-left: 6px; }
+  .tchart { position: relative; margin-top: 4px; }
+  .tchart canvas { display: block; width: 100%; height: 200px; cursor: crosshair; }
+  .ttip { position: absolute; z-index: 5; pointer-events: none; background: rgba(12, 14, 17, .94); border: 1px solid #3a404a; border-radius: 4px;
+          padding: 4px 7px; font-size: 11px; line-height: 1.35; white-space: nowrap; }
+  .tlegend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11px; color: #c0c6cf; margin: 2px 0; }
+  .tlegend .sw { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 4px; }
+  .tlegend .sw.dash { height: 0; border-top: 2px dashed; }
+  /* 최종 실험(저장된 결과) */
+  .badge { font-weight: 700; padding: 3px 10px; border-radius: 4px; }
+  .badge.synthetic { background: #8a2c1a; color: #fff; border: 2px solid #ff9a6b; }
+  .badge.none { background: #3a404a; color: #fff; } .badge.other { background: #1f4a33; color: #fff; }
+  video#xCmp { display: block; width: 100%; max-width: 100%; max-height: 72vh; object-fit: contain; background: #000; border-radius: 6px; }
+  img#xMosaic { display: block; max-width: 100%; height: auto; background: #000; border-radius: 6px; }
+  .err { color: #ff8a80; }
+  .tablewrap { overflow-x: auto; }
+  #xMain th, #xMain td { vertical-align: top; } #xMain td.status { text-align: left; }
+  td .sub { display: block; color: #9aa3ae; font-size: 11px; white-space: nowrap; }
+  td .key { display: block; color: #8a929c; font-size: 11px; }
+  td.pending { text-align: left; color: #d6a21e; }
+  tr.base td { background: #20252d; }
+  tr.ref td { background: #3a2418; } tr.ref td:first-child { border-left: 3px solid #ff9a6b; }
+  .best { color: #5cc8a8; font-weight: 600; }
+  dl.defs { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0; font-size: 12px; }
+  dl.defs dt { color: #c0c6cf; } dl.defs dd { margin: 0; color: #9aa3ae; }
+  a.dl { color: #7fb2ff; margin-right: 12px; }
+  details.tuning { background: #1d2026; border-radius: 6px; padding: 6px 12px; margin: 8px 0; }
+  details.tuning summary { cursor: pointer; font-weight: 600; }
+  .tgroup { border: 1px solid #343a44; border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
+  .tgroup h5 { margin: 0 0 4px; font-size: 13px; }
+  .trow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0; }
+  .trow label.lbl { min-width: 128px; }
+  .trow input[type=number] { width: 70px; background: #2b3038; color: inherit; border: 1px solid #3a404a; border-radius: 4px; padding: 2px 4px; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #343a44; color: #c0c6cf; }
+  .tag.edit { background: #7a5a12; color: #fff; }
+  .tmsg { padding: 5px 8px; border-radius: 4px; margin: 4px 0; } .tmsg.info { background: #1f3a52; } .tmsg.ok { background: #1f4a33; }
+  .tmsg.err { background: #5c1d1d; } .tmsg.warn { background: #5a4310; }
+  .applied { background: #232a35; border-left: 3px solid #3d6fb4; padding: 4px 8px; margin: 4px 0; }
+  .applied.edit { border-left-color: #d6a21e; }
+  button.primary { background: #3d6fb4; border-color: #3d6fb4; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  progress { width: 260px; vertical-align: middle; }
+  .scenebar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 6px; }
+  .scenebar .lbl { color: #9aa3ae; font-size: 12px; }
+  .scenebar button.scene { border-radius: 14px; padding: 2px 12px; }
+  .scenebar button.scene.on { background: #3d6fb4; border-color: #3d6fb4; }
+  .scenebar button.scene[data-kind=improvement] { border-left: 4px solid #5cc8a8; }
+  .scenebar button.scene[data-kind=limitation] { border-left: 4px solid #e0605f; }
+  .scenebar button.scene[data-kind=comparison] { border-left: 4px solid #f2b84b; }
+  #sceneNote { background: #232a35; border-left: 3px solid #5cc8a8; padding: 4px 10px; margin: 0 0 8px; }
+  #stage { background: #14161a; }
+  #stage .panel { flex: 1 1 520px; }
+  .infostrip { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: #c0c6cf; font-size: 13px; margin: 2px 0 8px; }
+  .infostrip b { color: #fff; font-weight: 600; } .infostrip .sep { color: #5b6470; }
+  details.sect { background: #1d2026; border-radius: 6px; padding: 6px 12px; margin: 8px 0; }
+  details.sect > summary { cursor: pointer; font-weight: 600; }
+  #stage:fullscreen { overflow: auto; padding: 10px 16px; background: #000; }
+  #stage:fullscreen canvas.view { width: 100%; height: calc(100vh - 230px); object-fit: contain; }   /* 원본(320)과 4배 결과(1280)가 같은 크기 영역에 맞춰 보이도록 */
+  #stage:fullscreen .panel { background: #0b0c0e; }
+  .trialbox { border: 1px solid #d6a21e; border-radius: 6px; padding: 4px 10px; margin: 6px 0; }
+</style>
+</head>
+<body class="mode-final">
+<header>
+  <b>합성 화질 열화 실험 · 모델 단일/2차/교차 체인 · 전통 기법</b>
+  <label title="깨끗한 참조 소스와 열화 조건(저조도·노이즈·블러·초점 흐림·저해상도·JPEG·색조)을 고릅니다">소스·열화 조건 <select id="source"></select></label>
+  <span hidden><select id="dataset" aria-hidden="true"></select><select id="video" aria-hidden="true"></select></span>
+  <label class="only-legacy">모델 <select id="model"></select></label>
+  <label class="only-final" title="학습 모델(1차/2차·교차 체인·SR 보조) 또는 전통 기법(감마 보정·CLAHE, 단독 적용)을 고릅니다">비교 방식 <select id="xModel">
+    <optgroup label="학습 모델">
+    <option value="zerodce">Zero-DCE++</option><option value="sci">SCI</option><option value="ruas">RUAS</option>
+    <option value="realesrgan_aux">Real-ESRGAN (SR 보조)</option>
+    <option value="zerodce_sci">Zero-DCE++ → SCI (ZeroDCE→SCI 교차 체인)</option><option value="sci_zerodce">SCI → Zero-DCE++ (SCI→ZeroDCE 교차 체인)</option></optgroup>
+    <optgroup label="전통 기법 (단독 적용)">
+    <option value="gamma_05">감마 보정 (γ=0.5, 전통)</option><option value="clahe_lab">CLAHE (Lab L, clip 2.0·tile 8×8, 전통)</option></optgroup></select></label>
+  <label class="only-final" title="저장된 YOLO26n 탐지 결과로 박스를 그린 별도 비교 영상을 재생합니다(화질 지표와 무관)"><input type="checkbox" id="xYolo" disabled> YOLO26n 탐지 박스</label>
+  <span class="note only-final" id="xYoloState"></span>
+  <button id="reload" title="실험 결과 JSON을 다시 읽어 목록을 갱신">목록·결과 다시 읽기</button>
+  <span id="cacheTag" class="muted only-legacy"></span>
+</header>
+<p id="banner" class="banner info only-legacy" hidden></p>
+<p id="xBanner" class="banner err only-final" hidden></p>
+<section id="main" class="only-legacy" hidden>
+  <div class="scenebar" id="sceneBar" hidden></div>
+  <div id="sceneNote" hidden></div>
+  <div id="stage">
+  <div class="steps">
+    <button data-stage="orig" title="원본만(양쪽 모두 원본, 박스 없음)">① 원본</button><span class="arrow">→</span>
+    <button data-stage="enh" title="박스 없이 원본 / 선택 모델 결과">② 개선/복원 (선택 모델)</button><span class="arrow">→</span>
+    <button data-stage="detect" class="on" title="YOLO26n 박스, 아래 토글로 양쪽 독립 표시">③ YOLO26n 탐지</button>
+    <label><input type="checkbox" id="boxOrig" checked> 원본 박스</label>
+    <label><input type="checkbox" id="boxRes" checked> 결과 박스</label>
+    <label id="boxTrialLbl" hidden><input type="checkbox" id="boxTrial" checked> 시험 박스</label>
+    <button id="fs" title="비교 화면·재생 컨트롤을 전체화면으로 (단축키 F, Esc로 종료)">⛶ 전체화면</button>
+  </div>
+  <div class="panels">
+    <div class="panel"><h3>① 원본 (추론 입력과 동일 리사이즈)</h3><div class="meta" id="metaOrig"></div><canvas class="view" id="cOrig"></canvas></div>
+    <div class="panel"><h3 id="resTitle">② 결과</h3><div class="meta" id="metaRes"></div><canvas class="view" id="cRes"></canvas></div>
+    <div class="panel" id="panelTrial" hidden><h3 id="trialTitle">③ 시험 결과</h3><div class="meta" id="metaTrial"></div><canvas class="view" id="cTrial"></canvas></div>
+  </div>
+  <div class="controls">
+    <button id="prev">◀ 이전</button><button id="play">▶ 재생</button><button id="next">다음 ▶</button>
+    <input type="range" id="slider" min="0" max="0" value="0">
+    <b id="frameLabel"></b>
+  </div>
+  <div class="infostrip" id="infoStrip"></div>
+  </div>
+  <div class="note" id="playNote">캐시 재생: 저장된 JPEG/JSON을 보여 줄 뿐 지금 추론하지 않습니다(설정 시험/전체 재처리 버튼을 누를 때만 서버가 추론). 단축키: ←/→ 프레임, 스페이스 재생, F 전체화면.</div>
+  <div id="trendSlot">
+  <details class="sect" id="trendBox" open><summary>프레임 추이 그래프 (지표별 · YOLO26n 탐지 수/confidence/탐지 시간 · 지표↔탐지 수 관계)</summary>
+    <div class="modebar">
+      <label><input type="checkbox" id="trendDelta"> 원본 대비 Δ (같은 frame_id 쌍)</label>
+      <label class="only-final" title="기본은 원본·선택 방식(모델 1차/2차 또는 전통 기법)·SR 보조(·참조)만 표시"><input type="checkbox" id="trendAll"> 모든 방식 표시</label>
+      <span class="note" id="trendNote"></span>
+    </div>
+    <div class="note">가로축은 frame_id와 시간(초)입니다. 흰 세로선 = 현재 프레임, 마우스를 올리면 값, 클릭하면 그 프레임으로 이동합니다.
+      끊긴 선 = 값 없음(N/A, 0으로 채우지 않음). 탐지 수 0은 실제 값 0입니다. 각 카드 제목을 눌러 접거나 펼칠 수 있습니다.</div>
+    <div id="trendGrid"></div>
+  </details>
+  </div>
+  <details class="sect tuning" id="tuning"><summary>모델 설정 (출력 혼합·배율·탐지 기준) — 접어 둠</summary><div id="tuningBody"></div></details>
+  <details class="sect" id="evalBox" open><summary>평가 (화질·탐지·성능 표, 프레임 추이, 내보내기)</summary>
+  <div class="tabs" style="margin-top:8px">
+    <button data-tab="quality" class="on">화질</button><button data-tab="detect">탐지</button><button data-tab="perf">성능</button>
+    <span style="margin-left:16px">내보내기:
+      <a class="dl" id="dlFrames">프레임 CSV</a><a class="dl" id="dlSummary">요약 CSV</a><a class="dl" id="dlSettings">설정 CSV</a><a class="dl" id="dlJson">전체 JSON</a></span>
+  </div>
+  <div class="note" id="sizeNote"></div>
+  <div id="tabBody"></div>
+  </details>
+</section>
+<section id="xMain" class="only-final" hidden>
+  <p class="banner info" style="margin:0 0 8px">합성 화질 열화 실험(저장된 결과) · 깨끗한 참조원본(합성 열화 전)에 7종 열화를 합성한 입력으로 단일 모델 1차, 같은 모델 2차(1차 출력 재입력),
+    교차 체인(Zero-DCE++→SCI, SCI→Zero-DCE++), SR 보조, 전통 기법(감마 보정 γ=0.5 · CLAHE Lab L채널 clipLimit 2.0·tile 8×8, 열화 입력에 단독 적용)을 같은 입력·같은 참조로 비교합니다.
+    비교 방식을 바꾸면 저장된 비교 영상을 재생합니다(지금 추론하지 않음). 실제 센서·촬영 열화 모사가 아닙니다.</p>
+  <div class="infostrip" id="xClipInfo"></div>
+  <div id="xDegInfo" class="applied" hidden></div>
+  <p style="margin:0 0 8px"><span class="badge" id="xRefBadge"></span></p>
+  <video id="xCmp" controls muted loop playsinline preload="metadata"></video>
+  <div class="controls">
+    <button id="xPrev" title="이전 프레임(일시정지)">◀ 이전 프레임</button><button id="xNext" title="다음 프레임(일시정지)">다음 프레임 ▶</button>
+    <b id="xFrameLabel"></b>
+  </div>
+  <div class="note" id="xVidNote"></div>
+  <div class="note err" id="xVidErr"></div>
+  <div id="xTrendSlot"></div>
+
+  <details class="sect" id="xMetricBox" open><summary>영상 구간 평균 지표 (선택 영상의 모든 방식)</summary>
+    <div class="modebar">
+      <label><input type="checkbox" id="xCommonMode"> 공통 프레임 비교</label>
+      <span class="note" id="xModeNote"></span>
+    </div>
+    <div class="note">방향: <span id="xDirNote"></span>. 종합 점수는 계산하지 않습니다. 강조: 열화 입력 행, 선택 방식의 행(모델 1차/2차·교차 체인·SR 보조 또는 전통 기법).
+      누적 시간 = 부모 단계 누적 측정값 + 이 단계 처리 시간(IQA 제외). 전통 기법 시간은 별도 실행에서 잰 기법 함수 호출 시간입니다.</div>
+    <div class="tablewrap"><table id="xMetrics"></table></div>
+    <div class="note">해석은 고정 문구로 일반화하지 않습니다. 조건별 해석은 <a class="dl" href="/experiment/results/report.html" target="_blank" rel="noopener">실험 보고서</a>를 참고하세요.</div>
+  </details>
+
+  <details class="sect" id="xDetBox" open><summary>탐지 출력 통계(정확도 아님)</summary>
+    <div class="note">탐지 정답(GT)이 없어 mAP·Precision·Recall·F1·정확도는 계산하지 않습니다. 탐지 수가 많다고 더 좋은 것이 아니며(밝기 증폭 노이즈로 오탐이 늘 수 있음), 위 화질 지표 표와 별개의 보조 통계입니다.
+      박스 confidence 평균 = 모든 박스 confidence 합 / 총 박스 수(conf ≥ 0.25로 걸러진 박스만). 깨끗한 참조원본(합성 열화 전) 행도 객체 정답(bbox GT)이 아닌 비교용 입력입니다.</div>
+    <div class="note" id="xDetCond"></div>
+    <div class="tablewrap"><table id="xDetTable"></table></div>
+    <div id="xDetLinks"></div>
+  </details>
+
+  <details class="sect" id="xMosaicBox"><summary>중간 프레임 모자이크 (PNG)</summary>
+    <div class="note">PNG가 색·노이즈 판단 기준입니다. MP4는 YUV420 압축 표시용이라 색/세부가 다를 수 있습니다.</div>
+    <img id="xMosaic" alt="선택 데이터셋 중간 프레임 모자이크">
+    <div class="note err" id="xMosaicErr"></div>
+  </details>
+
+  <details class="sect" id="xDlBox" open><summary>보고서·내려받기</summary>
+    <div id="xDlGlobal"></div>
+    <div id="xDlClip" style="margin-top:6px"></div>
+    <div id="xDlVerify" style="margin-top:6px"></div>
+  </details>
+
+  <details class="sect" id="xMetaBox"><summary>실행 정보·검증·정의</summary>
+    <div id="xRunMeta"></div>
+    <div id="xVerifyMeta"></div>
+    <dl class="defs" id="xDefs"></dl>
+  </details>
+</section>
+<script src="/trends.js"></script>
+<script src="/unified.js"></script>
+<script>
+const NAMES = {original: '원본', zerodce: 'Zero-DCE++', sci: 'SCI', realesrgan: 'Real-ESRGAN general-x4v3'};
+const ENH = ['zerodce', 'sci', 'realesrgan'];
+const COLORS = {original: '#c0c6cf', zerodce: '#f2b84b', sci: '#5cc8a8', realesrgan: '#d283ff'};
+const QUALITY = [['niqe', 'NIQE ↓'], ['brisque', 'BRISQUE ↓'], ['psnr', 'PSNR ↑'], ['ssim', 'SSIM ↑'], ['lpips', 'LPIPS ↓']];
+// idx = 현재 표시(요청)된 frame. loadGen/showSeq/playId는 늦게 끝난 과거 비동기 작업이 최신 화면을 덮지 못하게 하는 token.
+const S = {videos: [], result: null, idx: 0, model: 'zerodce', stage: 'detect', tab: 'quality', playing: false, timer: null,
+           imgs: new Map(), loadGen: 0, showSeq: 0, playId: 0,
+           settingsKey: 'default', schema: null, draft: null, trial: null, trialSeq: 0, busy: false, job: null, jobTimer: null,
+           variants: [], tuneMsg: null, scenes: {featured: null, scenes: [], resolution_pairs: []}, pending: null, activeScene: null, userOpened: false};
+const $ = id => document.getElementById(id);
+
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'text') e.textContent = v; else if (k === 'class') e.className = v; else e.setAttribute(k, v);
+  }
+  for (const c of kids) e.append(c);
+  return e;
+}
+const fmt = (v, d = 3) => v === null || v === undefined ? null : (Number.isInteger(v) && d === 0 ? String(v) : v.toFixed(d));
+async function post(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const out = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
+  if (!r.ok) { const e = new Error(out.error || `HTTP ${r.status}`); e.status = r.status; throw e; }
+  return out;
+}
+async function api(url) {
+  const r = await fetch(url);
+  const body = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
+  if (!r.ok) { const e = new Error(body.error || `HTTP ${r.status}`); e.status = r.status; throw e; }
+  return body;
+}
+function banner(kind, text, ...extra) {
+  const b = $('banner'); b.className = 'banner ' + kind; b.textContent = text; b.hidden = !text;
+  for (const x of extra) b.append(' ', x);
+}
+
+// ---------- 목록 / 로딩 ----------
+const STATE_LABEL = {ok: '완료', partial: '일부 실패', failed: '실패', stale: 'stale', not_processed: '미처리', invalid_cache: '캐시 손상'};
+async function loadVideos(keep, skipLoad) {
+  const data = await api('/api/videos');
+  S.videos = data.videos;
+  if (data.manifest_error) banner('err', 'manifest 오류: ' + data.manifest_error);
+  else if (data.assets_error) banner('warn', 'assets config 오류(stale 판정 불가): ' + data.assets_error);
+  const ds = [...new Set(S.videos.map(v => v.dataset_id))];
+  const dsSel = $('dataset'), prev = keep && dsSel.value;
+  const src = (S.scenes && S.scenes.dataset_sources) || {};   // 출처 표기: manifest 옆 scenes 파일의 dataset_sources
+  dsSel.replaceChildren(...ds.map(d => el('option', {value: d, text: src[d] ? `${d} — ${src[d]}` : d})));
+  if (prev && ds.includes(prev)) dsSel.value = prev;
+  // skipLoad: 첫 화면이 대표 장면을 바로 열 때 불필요한 첫 영상 로딩을 하지 않는다. 함수면 응답 후(await 경계 뒤) 판단한다
+  if (typeof skipLoad === 'function' ? skipLoad() : skipLoad) listVideos(keep); else fillVideos(keep);
+  Unified.renderSources();   // 통합 영상 목록(#source)에 반영. #dataset/#video는 숨긴 내부 상태
+}
+function listVideos(keep) {
+  const prev = keep && $('video').value;
+  if (!keep || !prev) { S.settingsKey = 'default'; S.trial = null; }
+  const list = S.videos.filter(v => v.dataset_id === $('dataset').value);
+  $('video').replaceChildren(...list.map(v => el('option', {value: v.video_id, text: `${v.video_id} [${STATE_LABEL[v.state] || v.state}]`})));
+  if (prev && list.some(v => v.video_id === prev)) $('video').value = prev;
+}
+function fillVideos(keep) { listVideos(keep); return loadResult(false); }
+// 추천 장면/해상도 전환/첫 화면: 영상·모델·frame을 한 번에 지정한다(frame_id가 없으면 timestamp_sec에 가장 가까운 frame).
+async function goTarget(t) {
+  if (!S.videos.some(v => v.dataset_id === t.dataset_id && v.video_id === t.video_id)) { banner('warn', `manifest에 없는 영상: ${t.dataset_id}/${t.video_id}`); return; }
+  stop(); S.pending = {frame_id: t.frame_id, timestamp_sec: t.timestamp_sec};
+  if (t.model && ENH.includes(t.model)) S.model = t.model;
+  $('dataset').value = t.dataset_id; S.settingsKey = 'default'; S.trial = null;
+  listVideos(false); $('video').value = t.video_id;
+  await loadResult(false);
+}
+async function loadResult(allowStale) {
+  stop();
+  const gen = ++S.loadGen; S.showSeq++;   // 이전 load/show의 늦은 응답을 모두 무효화
+  // 같은 영상의 다른 설정 결과로 바꿀 때는 보던 frame_id를 유지한다
+  const pend = S.pending; S.pending = null;
+  const keepFid = pend ? null : S.result && S.result.dataset_id === $('dataset').value && S.result.video_id === $('video').value ? S.result.frames[S.idx].frame_id : null;
+  S.result = null; S.idx = 0; S.imgs.clear();
+  Unified.legacyLoading();   // 기존 시연 화면으로 전환(최종 실험 영상은 정지)하고 통합 목록 선택을 맞춘다
+  const info = S.videos.find(v => v.dataset_id === $('dataset').value && v.video_id === $('video').value);
+  $('main').hidden = true; $('cacheTag').textContent = '';
+  if (!info) { if (!$('banner').textContent) banner('warn', '표시할 영상이 없습니다(manifest 확인)'); Unified.legacyFailed('표시할 영상이 없습니다'); return; }
+  if (info.file_error) { banner('err', info.file_error); }
+  let result;
+  const q = `dataset_id=${encodeURIComponent(info.dataset_id)}&video_id=${encodeURIComponent(info.video_id)}` + (allowStale ? '&allow_stale=1' : '') +
+    (S.settingsKey !== 'default' ? `&settings_key=${S.settingsKey}` : '');
+  try {
+    result = await api('/api/result?' + q);
+  } catch (e) {
+    if (gen !== S.loadGen) return;
+    if (S.settingsKey !== 'default' && e.status === 404) { S.settingsKey = 'default'; return loadResult(false); }   // 저장된 설정 결과가 사라짐 → 기본 결과
+    if (e.status === 409) {
+      const btn = el('button', {text: 'stale 캐시 그래도 보기(비권장)'}); btn.onclick = () => loadResult(true);
+      banner('err', '거부됨: ' + e.message, btn);
+    } else banner(e.status === 404 && !info.file_error ? 'warn' : 'err', (info.file_error ? info.file_error + ' · ' : '') + e.message);
+    Unified.legacyFailed(`그래프 없음: ${e.message}`);
+    return;
+  }
+  if (gen !== S.loadGen) return;
+  S.query = q; S.result = result; S.trial = null; S.draft = JSON.parse(JSON.stringify(result.tuning));
+  const r = S.result, stale = r.cache_state.state === 'stale';
+  if (r.status === 'failed') { S.result = null; banner('err', `처리 실패(성공 아님): ${r.error}`); Unified.legacyFailed('처리 실패 결과라 그래프가 없습니다'); return; }
+  if (stale) banner('err', `경고: stale 캐시를 강제로 표시 중(${r.cache_state.reasons.join(', ')}). 현재 입력과 일치하지 않습니다.`);
+  else if (r.status === 'partial') {
+    const bad = Object.entries(r.variant_status).filter(([, s]) => s.status !== 'ok').map(([k, s]) => `${NAMES[k]}: ${s.error}`);
+    banner('warn', '일부 변형 실패 → 해당 변형은 사용할 수 없음 · ' + bad.join(' | '));
+  } else banner('info', '');
+  if (r.timestamps.warning) banner(stale ? 'err' : 'warn', ($('banner').textContent ? $('banner').textContent + ' · ' : '') + '타임스탬프 경고: ' + r.timestamps.warning);
+  $('cacheTag').textContent = `캐시 재생 · 처리 시각 ${r.created_at.slice(0, 19)}Z · 상태 ${r.status} · 설정 ${r.settings_key === 'default' ? '기본' : r.settings_key}`;
+  setupModels();
+  renderScenes();
+  refreshVariants();
+  $('main').hidden = false;
+  const n = r.frames.length;
+  let startIdx = Math.max(0, r.frames.findIndex(f => f.frame_id === keepFid));
+  if (pend) startIdx = pickFrame(r, pend);
+  $('slider').max = n - 1; $('slider').value = startIdx;
+  $('dlFrames').href = `/api/export?${S.query}&scope=frames`;
+  $('dlSummary').href = `/api/export?${S.query}&scope=summary`;
+  $('dlSettings').href = `/api/export?${S.query}&scope=settings`;
+  $('dlJson').href = `/api/export?${S.query}&scope=json`;
+  S.idx = startIdx;
+  Unified.legacyResult(r, S.model);   // 지표별 프레임 추이 그래프(현재 frame 커서는 show에서 갱신)
+  updateStageUi();
+  renderTuning();
+  try { await show(startIdx); } catch (e) { if (gen === S.loadGen) banner('err', e.message); }
+}
+function pickFrame(r, p) {
+  const byId = Number.isInteger(p.frame_id) ? r.frames.findIndex(f => f.frame_id === p.frame_id) : -1;
+  if (byId >= 0) return byId;
+  const t = Number.isFinite(p.timestamp_sec) ? p.timestamp_sec : r.frames[0].timestamp_sec;
+  let best = 0; r.frames.forEach((f, i) => { if (Math.abs(f.timestamp_sec - t) < Math.abs(r.frames[best].timestamp_sec - t)) best = i; });
+  if (Number.isInteger(p.frame_id)) banner('warn', `요청한 frame_id ${p.frame_id}가 이 결과 구간(${r.segment.first_frame_id}~${r.segment.last_frame_id})에 없어 가장 가까운 frame을 표시합니다`);
+  return best;
+}
+function setupModels() {
+  const r = S.result, sel = $('model');
+  sel.replaceChildren(...ENH.map(m => {
+    const ok = r.variant_status[m] && r.variant_status[m].status === 'ok';
+    const o = el('option', {value: m, text: NAMES[m] + (ok ? '' : ' (실패)')}); o.disabled = !ok; return o;
+  }));
+  const first = ENH.find(m => r.variant_status[m] && r.variant_status[m].status === 'ok');
+  if (!ENH.includes(S.model) || !r.variant_status[S.model] || r.variant_status[S.model].status !== 'ok') S.model = first;
+  sel.value = S.model;
+}
+
+// ---------- 그리기 ----------
+function getImg(path) {
+  const url = `/cache/${encodeURIComponent(S.result.dataset_id)}/${encodeURIComponent(S.result.video_id)}/` +
+    (S.result.settings_key !== 'default' ? S.result.settings_key + '/' : '') + path;   // 선택 박스가 아니라 로드된 결과 기준
+  if (!S.imgs.has(url)) {
+    S.imgs.set(url, new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('이미지 로드 실패: ' + path)); i.src = url; }));
+  }
+  return S.imgs.get(url);
+}
+function hue(c) { return `hsl(${(c * 47) % 360} 90% 60%)`; }
+function drawView(canvas, img, dets, showBoxes) {
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;   // 변형 고유 해상도 좌표계
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  if (!showBoxes) return;
+  const k = Math.max(1, img.naturalWidth / 420);   // 640폭에서 라벨이 박스를 덮지 않도록 320 기준보다 조금 작게
+  ctx.lineWidth = 2 * k; ctx.font = `${11 * k}px sans-serif`; ctx.textBaseline = 'top';
+  for (const d of dets) {
+    const [x1, y1, x2, y2] = d.xyxy, c = hue(d.class_id);
+    ctx.strokeStyle = c; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const label = `${d.class_name} ${d.confidence.toFixed(2)}`, w = ctx.measureText(label).width + 4 * k;
+    ctx.fillStyle = c; ctx.fillRect(x1, y1, w, 13 * k);
+    ctx.fillStyle = '#000'; ctx.fillText(label, x1 + 2 * k, y1 + 1 * k);
+  }
+}
+function placeholder(canvas, w, h, text) {
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d'); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#8a929c'; ctx.font = `${Math.max(11, w / 22)}px sans-serif`; ctx.textAlign = 'center'; ctx.fillText(text, w / 2, h / 2);
+  ctx.textAlign = 'start';
+}
+function updateStageUi() {
+  document.querySelectorAll('.steps button[data-stage]').forEach(b => b.classList.toggle('on', b.dataset.stage === S.stage));
+  $('boxOrig').disabled = $('boxRes').disabled = S.stage !== 'detect';   // 박스 토글은 탐지 단계에서만 의미가 있다
+}
+// 요청한 frame을 표시한다. 반환값: 이 호출이 화면에 반영됐으면 true, 더 새로운 요청/영상 전환으로 폐기됐으면 false.
+async function show(i) {
+  const r = S.result; if (!r) return false;
+  const idx = Math.max(0, Math.min(r.frames.length - 1, i)), seq = ++S.showSeq, model = S.model, stage = S.stage;
+  S.idx = idx;
+  const f = r.frames[idx], o = f.variants.original, m = model ? f.variants[model] : undefined;
+  const right = stage === 'orig' ? o : m;   // 원본 단계는 양쪽 모두 원본, 이후 단계는 선택 모델(모두 실패면 없음)
+  const current = () => seq === S.showSeq && r === S.result;
+  let a, b = null;
+  try {
+    [a, b] = await Promise.all([getImg(o.image), right ? getImg(right.image) : null]);
+  } catch (e) {
+    if (!current()) return false;
+    throw e;
+  }
+  if (!current()) return false;
+  const boxes = stage === 'detect';
+  if (S.trial && (S.trial.frame_id !== f.frame_id || S.trial.model !== model)) {   // 시험은 그 frame/모델에서만 유효하다
+    S.trial = null; tuneMsg('warn', '다른 frame/모델로 이동해 시험 결과를 닫았습니다. 다시 보려면 "현재 프레임으로 시험"을 누르세요.');
+  }
+  const tr = S.trial && stage !== 'orig' ? S.trial : null;
+  $('panelTrial').hidden = $('boxTrialLbl').hidden = !tr;
+  $('slider').value = idx;
+  $('frameLabel').textContent = `frame_id ${f.frame_id} · t=${f.timestamp_sec.toFixed(3)}s · (${idx + 1}/${r.frames.length})`;
+  const od = tr ? tr.original.detections : o.detections;   // 시험 중에는 원본에도 시험 conf를 똑같이 적용한 탐지를 쓴다
+  drawView($('cOrig'), a, od, boxes && $('boxOrig').checked);
+  $('metaOrig').textContent = `${o.size[0]}×${o.size[1]} · 탐지 ${od.length}개 · YOLO conf ${tr ? tr.tuning.yolo.conf : r.tuning.yolo.conf}`;
+  if (right) {
+    drawView($('cRes'), b, right.detections, boxes && $('boxRes').checked);
+    $('resTitle').textContent = stage === 'orig' ? '① 원본 (비교 없음)' : tr ? `② ${NAMES[model]} 화면 결과 (기준)` : `② ${NAMES[model]} 결과`;
+    $('metaRes').textContent = `${right.size[0]}×${right.size[1]} · 탐지 ${right.detection_count}개` + (stage === 'orig' ? '' : ` · ${shortSetting(model, r.tuning)}`);
+  } else {
+    placeholder($('cRes'), a.naturalWidth, a.naturalHeight, '사용 가능한 개선/복원 결과 없음');
+    $('resTitle').textContent = '② 개선/복원 결과 없음';
+    $('metaRes').textContent = '모든 개선/복원 모델이 실패했습니다(원본 비교만 표시, 사유는 상단 안내/성능 탭)';
+  }
+  if (tr) {
+    drawView($('cTrial'), tr.imgRes, tr.result.detections, boxes && $('boxTrial').checked);
+    $('trialTitle').textContent = `③ ${NAMES[model]} 시험 결과 (새 설정, 단일 프레임)`;
+    $('metaTrial').textContent = `${tr.result.size[0]}×${tr.result.size[1]} · 탐지 ${tr.result.detection_count}개 · ${shortSetting(model, tr.tuning)}`;
+  }
+  renderTuning(true);
+  const rs = r.resize;
+  paintInfo(r, right, model, stage);
+  $('sizeNote').textContent = `등록 영상 파일 ${rs.original_size[0]}×${rs.original_size[1]}(촬영 원본 해상도는 출처 설명 참고) → 추론 입력(리사이즈) ${rs.inference_size[0]}×${rs.inference_size[1]} · ` +
+    (right ? `결과 ${right.size[0]}×${right.size[1]} (박스는 각 이미지 자체 해상도 좌표) · ` : '') + `fps ${r.source.fps.toFixed(3)} · ${rs.rule}`;
+  renderTab(); Unified.legacyFrame(idx);
+  for (let k = 1; k <= 3 && idx + k < r.frames.length; k++) {
+    const nf = r.frames[idx + k].variants; getImg(nf.original.image).catch(() => {});
+    if (model && nf[model]) getImg(nf[model].image).catch(() => {});
+  }
+  return true;
+}
+const go = i => show(i).catch(e => banner('err', e.message));   // 이벤트 핸들러용: 실패를 화면에 표시
+
+function paintInfo(r, right, model, stage) {
+  const rs = r.resize, box = $('infoStrip'), parts = [];
+  const chip = (k, v) => { const e = el('span', {}, el('span', {class: 'muted', text: k + ' '}), el('b', {text: v})); return e; };
+  parts.push(chip('등록 영상 파일', `${rs.original_size[0]}×${rs.original_size[1]}`), chip('추론 입력', `${rs.inference_size[0]}×${rs.inference_size[1]} (처리 폭 ${rs.max_width}px)`),
+    chip('처리 구간', `${r.segment.start_sec}~${r.segment.end_sec}초 · frame_id ${r.segment.first_frame_id}~${r.segment.last_frame_id} (${r.segment.n_frames}프레임)`));
+  if (stage !== 'orig' && right) parts.push(chip(`${NAMES[model]} 출력`, `${right.size[0]}×${right.size[1]}` + (right.size[0] !== rs.inference_size[0] ? ` (입력의 ${(right.size[0] / rs.inference_size[0]).toFixed(0)}배)` : '')));
+  parts.push(chip('설정', stage === 'orig' ? `YOLO conf ${r.tuning.yolo.conf}` : shortSetting(model, r.tuning) + ` · IoU ${r.tuning.yolo.iou} · imgsz ${r.tuning.yolo.imgsz}`));
+  parts.push(chip('결과', r.settings_key === 'default' ? '기본 설정 결과' : '저장된 설정 ' + r.settings_key));
+  box.replaceChildren(...parts.flatMap((p, i) => i ? [el('span', {class: 'sep', text: '·'}), p] : [p]));
+}
+
+// ---------- 추천 장면 ----------
+const KIND_LABEL = {improvement: '개선', limitation: '한계', comparison: '비교'};
+function renderScenes() {
+  const bar = $('sceneBar'), sc = S.scenes, r = S.result;
+  bar.replaceChildren(); if (!r) { bar.hidden = true; return; }
+  const items = sc.scenes.filter(x => S.videos.some(v => v.dataset_id === x.dataset_id && v.video_id === x.video_id));
+  const pairs = sc.resolution_pairs.filter(p => [p.a, p.b].some(x => x.dataset_id === r.dataset_id && x.video_id === r.video_id));
+  bar.hidden = !items.length && !pairs.length;
+  if (items.length) bar.append(el('span', {class: 'lbl', text: '추천 장면'}));
+  for (const x of items) {
+    const b = el('button', {class: 'scene' + (S.activeScene === x.id ? ' on' : ''), text: `${KIND_LABEL[x.kind] || x.kind} · ${x.title}`, 'data-kind': x.kind || '', title: `${x.dataset_id}/${x.video_id} · frame_id ${x.frame_id} · ${NAMES[x.model] || x.model}`});
+    b.onclick = () => openScene(x); bar.append(b);
+  }
+  if (pairs.length) bar.append(el('span', {class: 'lbl', text: '해상도'}));
+  for (const pair of pairs) {   // 같은 영상의 다른 해상도·구간 결과가 여러 개면 버튼도 여러 개
+    const here = pair.a.dataset_id === r.dataset_id && pair.a.video_id === r.video_id, to = here ? pair.b : pair.a, from = here ? pair.a : pair.b;
+    const b = el('button', {text: `↔ 같은 시점을 ${to.label || to.dataset_id}로 비교 (현재 ${from.label || from.dataset_id})`, title: '같은 영상·같은 시각(timestamp)의 다른 해상도 결과로 전환, 모델 유지'});
+    b.onclick = () => { const f = S.result.frames[S.idx]; S.activeScene = null; goTarget({dataset_id: to.dataset_id, video_id: to.video_id, model: S.model, timestamp_sec: f.timestamp_sec}); };
+    bar.append(b);
+  }
+  paintSceneNote();
+}
+function paintSceneNote() {
+  const n = $('sceneNote'), x = S.scenes.scenes.find(s => s.id === S.activeScene);
+  n.hidden = !x; if (!x) return;
+  n.replaceChildren(el('b', {text: `[${KIND_LABEL[x.kind] || x.kind}] ${x.title} `}), el('span', {class: 'muted', text: `${x.dataset_id}/${x.video_id} · frame_id ${x.frame_id} · ${NAMES[x.model] || x.model}`}), el('div', {text: x.note || ''}));
+}
+async function openScene(x) { S.activeScene = x.id; await goTarget(x); renderScenes(); }
+
+// ---------- 재생 ----------
+function stop() { S.playing = false; S.playId++; clearTimeout(S.timer); $('play').textContent = '▶ 재생'; }
+function play() {
+  const r = S.result; if (!r || S.playing) return;
+  const id = ++S.playId, from = S.idx >= r.frames.length - 1 ? 0 : S.idx;
+  S.playing = true; $('play').textContent = '⏸ 정지';
+  // i = 이번에 보여 줄 frame. S.idx는 show()가 요청 시점에 갱신하므로 다음 index는 인자로만 넘긴다.
+  const step = async i => {
+    if (id !== S.playId) return;
+    const t0 = performance.now();
+    try { await show(i); } catch (e) { if (id === S.playId) { stop(); banner('err', e.message); } return; }
+    if (id !== S.playId) return;   // await 중 정지/이동/영상 전환됨 → timer를 다시 걸지 않는다
+    if (i >= r.frames.length - 1) { stop(); return; }
+    S.timer = setTimeout(() => step(i + 1), Math.max(0, 1000 / r.source.fps - (performance.now() - t0)));
+  };
+  step(from);
+}
+
+// ---------- 표 ----------
+function table(headers, rows, selKey) {
+  const t = el('table'); t.append(el('tr', {}, ...headers.map(h => el('th', {text: h}))));
+  for (const row of rows) {
+    const tr = el('tr', {class: row.key === selKey ? 'sel' : ''});
+    for (const c of row.cells) {
+      const td = el('td', {text: c.text}); if (c.title) td.title = c.title; tr.append(td);
+    }
+    t.append(tr);
+  }
+  return t;
+}
+// note: {err: 이 프레임 지표의 실패 사유, exact: 이 프레임 PSNR이 완전 일치(∞), exactFrames/nFrames: 영상 요약의 ∞ 프레임 수}
+function metricCell(value, key, base, d = 3, note = null) {
+  const st = S.result.metric_status[key];
+  const exactTip = '참조와 픽셀 단위로 동일(MSE=0) → PSNR 무한대';
+  if (value === null || value === undefined) {
+    if (note && (note.exact || (note.nFrames && note.exactFrames === note.nFrames))) return {text: '∞ (완전 일치)', title: exactTip};
+    const reason = (note && note.err) || (st && st.reason) || '값 없음';
+    return {text: reason.length <= 14 ? reason : '사용 불가', title: reason};
+  }
+  let text = value.toFixed(d);
+  if (base !== null && base !== undefined && base !== value) text += ` (${value - base >= 0 ? '+' : ''}${(value - base).toFixed(d)})`;
+  const tips = [];
+  if (note && note.exactFrames) { text += ` [∞ ${note.exactFrames}프레임 제외]`; tips.push(exactTip); }
+  if (st && st.status === 'partial') { text += ` [${st.computed}/${st.total}]`; tips.push(st.reason); }
+  return {text, title: tips.join(' / ')};
+}
+function variantsOf(r) { return r.variants.filter(v => r.variant_status[v] && r.variant_status[v].status === 'ok'); }
+function failedRows(r, cols) {
+  return r.variants.filter(v => !variantsOf(r).includes(v)).map(v => ({key: v, cells: [{text: NAMES[v] + ' (실패)', title: r.variant_status[v].error || ''}, ...cols.map(() => ({text: '실패'}))]}));
+}
+function notes(keys) {
+  const r = S.result, box = el('div');
+  const seen = new Set();
+  for (const k of keys) { const s = r.metric_status[k]; if (s && s.status !== 'ok' && s.reason && !seen.has(k + s.reason)) { seen.add(k + s.reason); box.append(el('div', {class: 'note', text: `${k}: ${s.reason}`})); } }
+  return box;
+}
+function renderTab() {
+  const r = S.result, body = $('tabBody'), f = r.frames[S.idx], vs = variantsOf(r);
+  body.replaceChildren();
+  const sc = r.evaluation_scope;
+  body.append(el('div', {class: 'applied', text: `영상 요약 = 화면 결과의 설정: ${tuningLabel(r.tuning)} · 평가 범위: 영상 전체(frame_id ${sc.first_frame_id}~${sc.last_frame_id}, ${sc.n_frames}프레임)`}));
+  const tr = activeTrial();
+  if (tr) body.append(trialBlock(tr));
+  const sum = r.summary, base = sum.original;
+  document.querySelectorAll('.tabs button[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
+  if (S.tab === 'quality') {
+    body.append(el('h4', {text: '영상 요약 (프레임 평균, 괄호=원본 대비 Δ)'}));
+    body.append(table(['변형', ...QUALITY.map(q => q[1])], [...vs.map(v => ({key: v, cells: [{text: NAMES[v]},
+      ...QUALITY.map(([k]) => metricCell(sum[v].quality[k], k, v === 'original' ? null : base.quality[k], 3,
+        k === 'psnr' ? {exactFrames: sum[v].psnr_exact_frames, nFrames: sum[v].n_frames} : null))]})), ...failedRows(r, QUALITY)], S.model));
+    body.append(el('h4', {text: `현재 프레임 (frame_id ${f.frame_id})`}));
+    const fo = f.variants.original;
+    body.append(table(['변형', ...QUALITY.map(q => q[1])], vs.map(v => ({key: v, cells: [{text: NAMES[v]},
+      ...QUALITY.map(([k]) => metricCell(f.variants[v].quality[k], k, v === 'original' ? null : fo.quality[k], 3,
+        {err: (f.variants[v].quality_errors || {})[k], exact: k === 'psnr' && f.variants[v].quality.psnr_exact_match}))]})), S.model));
+    body.append(notes(QUALITY.map(q => q[0])));
+    body.append(el('div', {class: 'note', text: '참조 지표는 reference_alignment 선언을 신뢰한 계산. Real-ESRGAN은 4배 해상도라 NR 지표 비교에 한계가 있음.'}));
+    const legend = el('details', {class: 'note'});
+    legend.append(el('summary', {text: '지표 뜻'}));
+    for (const t of [
+      '무참조(정답 없이 결과 한 장만 봄) — NIQE ↓: 자연 사진의 통계에서 얼마나 벗어났는지(낮을수록 자연스러움). BRISQUE ↓: 노이즈·흐림·블록 같은 왜곡 정도(낮을수록 깨끗). 둘 다 사람 판단을 흉내 낸 추정치라 밝기 자체를 직접 재지 않음.',
+      '참조 기반(같은 장면을 정상 조도로 찍은 정답과 비교) — PSNR ↑(dB): 픽셀 오차 크기, 밝기·색이 정답과 얼마나 같은지. SSIM ↑(0~1): 밝기·대비·구조 패턴 유사도. LPIPS ↓(0~): 딥러닝 특징 공간 거리로 사람이 보기에 얼마나 다른지.',
+      '실제 야간 도로 영상에는 같은 장면의 정상 조도 정답이 없어 PSNR/SSIM/LPIPS는 "참조 없음"이 정상입니다. 참조 지표는 실측 저조도/정상조도 쌍인 lolv2_real/test100(LOL-v2 Real 테스트 100쌍)에서 확인하세요.',
+    ]) legend.append(el('div', {text: t}));
+    body.append(legend);
+  } else if (S.tab === 'detect') {
+    const cols = ['탐지 수(평균)*', '평균 신뢰도*', 'Precision', 'Recall', 'F1', 'mAP50', 'mAP50:95'];
+    const ev = v => sum[v].detection_eval || {};
+    body.append(el('h4', {text: '영상 요약'}));
+    body.append(table(['변형', ...cols], [...vs.map(v => ({key: v, cells: [{text: NAMES[v]},
+      metricCell(sum[v].detection.count_mean, 'count', v === 'original' ? null : base.detection.count_mean, 2),
+      metricCell(sum[v].detection.confidence_mean, 'conf', v === 'original' ? null : base.detection.confidence_mean),
+      ...['precision', 'recall', 'f1', 'map50', 'map50_95'].map(k => metricCell(ev(v)[k] === undefined ? null : ev(v)[k], k, v === 'original' || ev('original')[k] === undefined ? null : ev('original')[k]))]})),
+      ...failedRows(r, cols)], S.model));
+    body.append(el('div', {class: 'note', text: '* 탐지 수/평균 신뢰도는 정확도가 아닙니다(정답 비교 아님). P/R/F1/mAP는 정답 라벨(GT)이 있을 때만 계산됩니다.'}));
+    body.append(el('h4', {text: `현재 프레임 (frame_id ${f.frame_id})`}));
+    const rc = ['탐지 수*', '평균 신뢰도*', 'TP', 'FP', 'FN', 'Precision', 'Recall', 'F1'];
+    body.append(table(['변형', ...rc], vs.map(v => {
+      const x = f.variants[v], e = x.detection_eval, none = {text: '정답 라벨 없음'};
+      const g = k => e && e[k] !== null && e[k] !== undefined ? {text: Number.isInteger(e[k]) ? String(e[k]) : e[k].toFixed(3)} : (e ? {text: '정의 안 됨'} : none);
+      return {key: v, cells: [{text: NAMES[v]}, {text: String(x.detection_count)}, {text: x.mean_confidence === null ? '—' : x.mean_confidence.toFixed(3)},
+        g('tp'), g('fp'), g('fn'), g('precision'), g('recall'), g('f1')]};
+    }), S.model));
+    body.append(notes(['precision', 'recall', 'f1', 'map50', 'map50_95']));
+    body.append(el('div', {class: 'note', text: 'mAP는 전체 평가 대상 프레임 집계 값만 있으며 프레임별 값은 없습니다. AP는 conf≥0.25로 걸러진 탐지만 사용(표준 mAP보다 보수적).'}));
+  } else {
+    const cols = ['enhance ms', 'detect ms', 'total ms', 'FPS', '출력 해상도'];
+    const t = v => sum[v].timing;
+    body.append(el('h4', {text: '영상 요약 (워밍업 제외, CPU, perf_counter)'}));
+    body.append(table(['변형', ...cols], [...vs.map(v => ({key: v, cells: [{text: NAMES[v]}, {text: t(v).enhance_ms_mean.toFixed(1)}, {text: t(v).detect_ms_mean.toFixed(1)},
+      {text: t(v).total_ms_mean.toFixed(1) + (v === 'original' ? '' : ` (${(t(v).total_ms_mean - t('original').total_ms_mean >= 0 ? '+' : '')}${(t(v).total_ms_mean - t('original').total_ms_mean).toFixed(1)})`)},
+      {text: t(v).fps.toFixed(2)}, {text: r.resize.output_sizes[v].join('×')}]})), ...failedRows(r, cols)], S.model));
+    body.append(el('h4', {text: `현재 프레임 (frame_id ${f.frame_id})`}));
+    body.append(table(['변형', 'enhance ms', 'detect ms', 'total ms'], vs.map(v => ({key: v, cells: [{text: NAMES[v]},
+      {text: f.variants[v].timing.enhance_ms.toFixed(1)}, {text: f.variants[v].timing.detect_ms.toFixed(1)}, {text: f.variants[v].timing.total_ms.toFixed(1)}]})), S.model));
+    const ts = r.timing_scope;
+    body.append(el('div', {class: 'note', text: `측정 범위: enhance=${ts.enhance_ms} / detect=${ts.detect_ms} / 제외=${ts.excluded}. 워밍업: ${ts.warmup}. torch threads=${r.settings.torch_threads}.`}));
+    body.append(el('div', {class: 'note', text: '이 값은 처리(CLI) 때 측정해 저장한 시간입니다. 지금 재생은 캐시 재생이며 실시간 추론 성능이 아닙니다.'}));
+    body.append(el('h4', {text: '모델 상태 / 한계'}));
+    for (const [name, m] of Object.entries(r.models)) {
+      const sha = m.weights_sha256 ? m.weights_sha256.slice(0, 12) : '없음';
+      body.append(el('div', {class: 'note', text: `${name === 'yolo' ? 'YOLO26n' : NAMES[name]}: ${m.status}${m.error ? ' - ' + m.error : ''} · 장치 ${m.device} · weights sha256 ${sha}… · ${Object.entries(m.versions).map(([k, v]) => `${k} ${v}`).join(', ')} · 한계: ${m.limitations.join('; ')}`}));
+    }
+    const d = r.detector;
+    body.append(el('div', {class: 'note', text: `이 결과에 적용된 탐지 설정(화면 "모델 설정"에서 변경 가능): conf=${d.conf} · IoU=${d.iou} · imgsz=${d.imgsz}`}));
+    const fx = (S.schema && S.schema.yolo_fixed) || {};
+    body.append(el('div', {class: 'note', text: `고정(화면에서 변경 불가): 장치 ${d.device} (관측 ${d.observed_device})` +
+      Object.entries(fx).filter(([k]) => k !== 'device').map(([k, v]) => ` · ${k} ${v}`).join('')}));
+  }
+}
+
+// 프레임 추이 그래프는 /trends.js·/unified.js(Unified.legacyResult/legacyFrame)가 그린다.
+
+
+// ---------- 모델 설정 / 시험 / 전체 재처리 ----------
+const SCI_NOTE = '준비된 로컬 가중치만 선택할 수 있습니다.';
+const tuningDefaults = () => JSON.parse(JSON.stringify(S.schema.defaults));
+function tuningLabel(t) {
+  const m = t.model_settings, y = t.yolo;
+  return `Zero-DCE++ 혼합 ${m.zerodce.blend}% · SCI 혼합 ${m.sci.blend}%${m.sci.weights ? ` (${m.sci.weights})` : ''} · Real-ESRGAN ${m.realesrgan.scale}배 · YOLO conf ${y.conf} / IoU ${y.iou} / imgsz ${y.imgsz}`;
+}
+function shortSetting(model, t) {
+  const m = t.model_settings, y = t.yolo;
+  const own = model === 'zerodce' ? `혼합 ${m.zerodce.blend}%` : model === 'sci' ? `혼합 ${m.sci.blend}%${m.sci.weights ? ' · ' + m.sci.weights : ''}` : `${m.realesrgan.scale}배`;
+  return `${own} · conf ${y.conf}`;
+}
+const sameTuning = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function activeTrial() {
+  const r = S.result, t = S.trial;
+  return r && t && S.stage !== 'orig' && r.frames[S.idx].frame_id === t.frame_id && S.model === t.model ? t : null;
+}
+function settingsBody() {   // 서버로 보내는 값: 숫자/고정 선택지/가중치 라벨뿐(경로·명령 없음)
+  const d = S.draft, ms = JSON.parse(JSON.stringify(d.model_settings));
+  if (!ms.sci.weights) delete ms.sci.weights;
+  return {...ms, yolo: {...d.yolo}};
+}
+function validateDraft() {
+  const d = S.draft, sc = S.schema.ranges, bad = [];
+  for (const [n, v] of [['Zero-DCE++ 혼합 강도', d.model_settings.zerodce.blend], ['SCI 혼합 강도', d.model_settings.sci.blend]])
+    if (!Number.isInteger(v) || v < sc.blend[0] || v > sc.blend[1]) bad.push(`${n}는 ${sc.blend[0]}~${sc.blend[1]} 정수`);
+  if (!sc.esrgan_scales.includes(d.model_settings.realesrgan.scale)) bad.push('Real-ESRGAN 배율은 2 또는 4');
+  const {conf, iou, imgsz} = d.yolo;
+  if (!(conf >= sc.conf[0] && conf <= sc.conf[1])) bad.push(`conf는 ${sc.conf[0]}~${sc.conf[1]}`);
+  if (!(iou >= sc.iou[0] && iou <= sc.iou[1])) bad.push(`IoU는 ${sc.iou[0]}~${sc.iou[1]}`);
+  if (!sc.imgsz.includes(imgsz)) bad.push(`입력 크기는 ${sc.imgsz.join('/')}`);
+  return bad.length ? '설정 오류: ' + bad.join(', ') : null;
+}
+function tuneMsg(kind, text) { S.tuneMsg = text ? {kind, text} : null; const e = $('tuneMsg'); if (e) paintMsg(e); }
+function paintMsg(e) { e.className = 'tmsg ' + (S.tuneMsg ? S.tuneMsg.kind : ''); e.textContent = S.tuneMsg ? S.tuneMsg.text : ''; e.hidden = !S.tuneMsg; }
+
+// 입력 컨트롤 하나(range+number 또는 select)와 "적용값/기본값/편집됨" 표기를 만든다.
+function field(label, ctl, getApplied, getDefault, getDraft, hint) {
+  const tag = el('span', {class: 'tag'}), row = el('div', {class: 'trow'}, el('label', {class: 'lbl', text: label}), ...ctl, tag);
+  const upd = () => {
+    const ed = getDraft() !== getApplied();
+    tag.className = 'tag' + (ed ? ' edit' : '');
+    tag.textContent = `적용값 ${getApplied()} · 기본값 ${getDefault()}` + (ed ? ' · 편집 중(미적용)' : '');
+  };
+  upd(); S.tuneUpd.push(upd);
+  const wrap = el('div', {}, row); if (hint) wrap.append(el('div', {class: 'note', text: hint}));
+  return wrap;
+}
+function numberField(label, get, set, min, max, step, getApplied, getDefault, hint, range, integer) {
+  const num = el('input', {type: 'number', min, max, step}), rng = range ? el('input', {type: 'range', min, max, step, style: 'width:180px'}) : null;
+  const err = el('span', {class: 'tag edit', hidden: ''});
+  const okVal = v => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max && (!integer || Number.isInteger(v));
+  const mark = () => {   // 빈칸·범위 밖·정수 아님 → 입력칸에 오류 표시(draft에는 NaN이 남아 validateDraft가 막는다)
+    const bad = !okVal(get());
+    num.setAttribute('aria-invalid', bad ? 'true' : 'false'); num.style.outline = bad ? '2px solid #d33' : '';
+    err.hidden = !bad; err.textContent = bad ? `${label}: ${min}~${max}${integer ? ' 정수' : ''} 값을 입력하세요` : '';
+  };
+  num.value = Number.isFinite(get()) ? get() : ''; if (rng) rng.value = Number.isFinite(get()) ? get() : min;
+  const after = () => { mark(); S.tuneUpd.forEach(f => f()); statusLine(); };
+  num.oninput = () => {
+    const v = num.value === '' || num.validity.badInput ? NaN : Number(num.value);
+    set(v); if (rng && okVal(v)) rng.value = v; after();
+  };
+  if (rng) rng.oninput = () => { const v = Number(rng.value); set(v); num.value = v; after(); };
+  mark();
+  const wrap = field(label, rng ? [rng, num] : [num], getApplied, getDefault, get, hint);
+  wrap.append(err); return wrap;
+}
+function selectField(label, options, get, set, getApplied, getDefault, hint, disabled) {
+  const sel = el('select', {}, ...options.map(([v, t]) => el('option', {value: String(v), text: t})));
+  sel.value = String(get()); sel.disabled = !!disabled;
+  sel.onchange = () => { set(options.find(o => String(o[0]) === sel.value)[0]); S.tuneUpd.forEach(f => f()); statusLine(); };
+  return field(label, [sel], getApplied, getDefault, get, hint);
+}
+function statusLine() {   // 화면 결과에 적용된 설정 vs 편집 중 설정
+  const a = $('tuneApplied'), r = S.result; if (!a || !r) return;
+  const edited = !sameTuning(S.draft, r.tuning);
+  a.className = 'applied' + (edited ? ' edit' : '');
+  a.textContent = `화면 결과(영상 요약·프레임 결과)에 적용된 설정 — ${r.settings_key === 'default' ? '기본 설정 결과' : '저장된 설정 결과 ' + r.settings_key}: ${tuningLabel(r.tuning)}` +
+    (edited ? `\n편집 중(미적용): ${tuningLabel(S.draft)}\n→ 이 값은 아직 아래 표/영상 요약에 반영되지 않았습니다. "현재 프레임으로 시험"은 한 프레임만, "전체 구간 다시 처리"는 영상 전체를 새 설정으로 계산합니다.` : '');
+  a.style.whiteSpace = 'pre-line';
+}
+function busy(on) { S.busy = on; for (const id of ['btnTrial', 'btnJob']) { const b = $(id); if (b) b.disabled = on; } }
+
+function renderTuning(light) {
+  const box = $('tuningBody'), r = S.result;
+  if (!r || !S.schema) { box.replaceChildren(); return; }
+  if (light && box.dataset.model === S.model && box.dataset.key === r.settings_key + r.video_id) { statusLine(); return; }   // 재생 중에는 입력을 다시 만들지 않는다
+  box.dataset.model = S.model; box.dataset.key = r.settings_key + r.video_id;
+  S.tuneUpd = [];
+  const d = S.draft, ap = r.tuning, df = S.schema.defaults, m = S.model;
+  const kids = [el('div', {id: 'tuneApplied'})];
+  const g = el('div', {class: 'tgroup'}, el('h5', {text: `모델 설정 · ${NAMES[m]}`}));
+  if (m === 'zerodce' || m === 'sci') {
+    const nm = m;
+    g.append(numberField('출력 혼합 강도 (%)', () => d.model_settings[nm].blend, v => { d.model_settings[nm].blend = v; }, 0, 100, 1,
+      () => ap.model_settings[nm].blend, () => df.model_settings[nm].blend,
+      '출력 = (1 − a)·입력 프레임 + a·모델 출력 (a = 강도/100)의 선형 혼합입니다. 0% = 원본(입력 프레임), 100% = 모델 출력(기본), 중간값은 두 영상을 섞은 것. 모델 내부 파라미터가 아니라 후처리 혼합입니다.', true, true));
+  }
+  if (m === 'sci') {
+    const opts = S.schema.sci_weights;
+    g.append(selectField('SCI 가중치', opts.length ? opts.map(o => [o.label, `${o.label} (${o.file})`]) : [['', '준비된 가중치 없음']],
+      () => d.model_settings.sci.weights || '', v => { d.model_settings.sci.weights = v; }, () => ap.model_settings.sci.weights || '', () => df.model_settings.sci.weights || '',
+      opts.length > 1 ? SCI_NOTE : `${SCI_NOTE} 현재 준비된 가중치: ${opts.map(o => o.label).join(', ') || '없음'}만 있어 선택지가 하나입니다.`, opts.length <= 1));
+  }
+  if (m === 'realesrgan') {
+    g.append(selectField('출력 배율', [[4, '4배 (모델 고유 출력)'], [2, '2배']], () => d.model_settings.realesrgan.scale, v => { d.model_settings.realesrgan.scale = Number(v); },
+      () => ap.model_settings.realesrgan.scale, () => df.model_settings.realesrgan.scale,
+      '현재 가중치(realesr-general-x4v3)는 4배 모델입니다. 2배를 선택해도 4배로 추론한 뒤 결과를 2배 크기로 축소(INTER_AREA)합니다. 노이즈 제거 강도용 별도 가중치(wdn)가 없어 노이즈 제거 강도는 제공하지 않습니다.'));
+  }
+  const rb = el('button', {text: '이 모델 기본값 복원'});
+  rb.onclick = () => { d.model_settings[m] = JSON.parse(JSON.stringify(df.model_settings[m])); box.dataset.model = ''; tuneMsg('info', `${NAMES[m]} 설정을 기본값으로 되돌렸습니다(아직 적용 전).`); renderTuning(); };
+  g.append(el('div', {class: 'trow'}, rb));
+  kids.push(g);
+  const y = el('div', {class: 'tgroup'}, el('h5', {text: 'YOLO26n 탐지 설정 (공통: 원본과 모든 비교 처리본에 동일 적용)'}));
+  y.append(numberField('신뢰도 기준 conf', () => d.yolo.conf, v => { d.yolo.conf = v; }, S.schema.ranges.conf[0], S.schema.ranges.conf[1], 0.05,
+    () => ap.yolo.conf, () => df.yolo.conf, '이 값 이상의 탐지만 표시합니다. 바꾸면 원본 탐지 결과도 함께 바뀝니다(정확도 지표가 아님).'));
+  y.append(numberField('IoU (NMS)', () => d.yolo.iou, v => { d.yolo.iou = v; }, S.schema.ranges.iou[0], S.schema.ranges.iou[1], 0.05,
+    () => ap.yolo.iou, () => df.yolo.iou, '겹치는 박스를 합치는 기준. YOLO26n에서 값에 따라 탐지 수가 달라지는 것을 실제로 확인했습니다.'));
+  y.append(selectField('입력 크기 imgsz', S.schema.ranges.imgsz.map(v => [v, String(v)]), () => d.yolo.imgsz, v => { d.yolo.imgsz = Number(v); },
+    () => ap.yolo.imgsz, () => df.yolo.imgsz, '작게 하면 빠르지만 작은 객체를 놓칠 수 있습니다(실제 확인).'));
+  const yb = el('button', {text: '탐지 설정 기본값 복원'});
+  yb.onclick = () => { d.yolo = {...df.yolo}; box.dataset.model = ''; tuneMsg('info', '탐지 설정을 기본값으로 되돌렸습니다(아직 적용 전).'); renderTuning(); };
+  y.append(el('div', {class: 'trow'}, yb));
+  kids.push(y);
+  const bt = el('button', {id: 'btnTrial', class: 'primary', text: '현재 프레임으로 시험'}), bj = el('button', {id: 'btnJob', text: '전체 구간 다시 처리'});
+  bt.onclick = runTrial; bj.onclick = runJob; bt.disabled = bj.disabled = S.busy;
+  bt.title = '지금 보고 있는 frame_id 하나에 새 설정을 실제로 적용합니다(저장 안 함, 영상 전체 평가 아님)';
+  bj.title = '구간 전체를 새 설정으로 다시 처리하고 설정 조합별로 저장합니다(기본 결과는 보존)';
+  const msg = el('div', {id: 'tuneMsg', class: 'tmsg', hidden: ''}); paintMsg(msg);
+  const jobBox = el('div', {id: 'jobBox'});
+  const saved = el('select', {id: 'savedSel'}), sb = el('button', {text: '이 결과 보기'});
+  fillSaved(saved);
+  sb.onclick = () => { S.settingsKey = saved.value; loadResult(false); };
+  kids.push(el('div', {class: 'trow'}, bt, bj), msg, jobBox, el('div', {class: 'trow'}, el('label', {text: '저장된 설정 결과'}), saved, sb));
+  box.replaceChildren(...kids);
+  statusLine(); paintJob();
+}
+function variantLabel(v) {
+  if (!v.tuning) return `${v.key} (읽기 실패)`;
+  return `${tuningLabel(v.tuning)} [${v.status === 'ok' && v.state === 'ok' ? '완료' : (STATE_LABEL[v.state] || v.state)}]`;
+}
+function fillSaved(sel, keepPick) {   // keepPick: 목록만 갱신할 때 사용자가 고른(아직 '보기' 전) 항목을 덮어쓰지 않는다
+  const pick = sel.value;
+  sel.replaceChildren(el('option', {value: 'default', text: '기본 설정 결과'}), ...S.variants.map(v => el('option', {value: v.key, text: variantLabel(v)})));
+  sel.value = keepPick && [...sel.options].some(o => o.value === pick) ? pick : S.settingsKey;
+}
+async function refreshVariants() {
+  const r = S.result; if (!r) return;
+  try { S.variants = (await api(`/api/variants?dataset_id=${encodeURIComponent(r.dataset_id)}&video_id=${encodeURIComponent(r.video_id)}`)).variants; } catch (e) { S.variants = []; }
+  if (S.result === r && $('savedSel')) fillSaved($('savedSel'), true);
+}
+
+async function runTrial() {
+  const r = S.result; if (!r || S.busy) return;
+  const err = validateDraft(); if (err) { tuneMsg('err', err); return; }
+  stop();
+  const f = r.frames[S.idx], model = S.model, seq = ++S.trialSeq;
+  busy(true); tuneMsg('info', `frame_id ${f.frame_id} · ${NAMES[model]} 시험 중… (첫 실행은 모델 로딩 때문에 몇 초 걸릴 수 있습니다)`);
+  let resp;
+  try {
+    resp = await post('/api/trial', {dataset_id: r.dataset_id, video_id: r.video_id, frame_id: f.frame_id, model, settings: settingsBody()});
+  } catch (e) { busy(false); tuneMsg('err', `시험 실패: ${e.message}`); return; }
+  busy(false);
+  if (seq !== S.trialSeq || r !== S.result || S.model !== model || S.result.frames[S.idx].frame_id !== resp.frame_id) {
+    tuneMsg('warn', '시험 중에 frame/모델/영상이 바뀌어 결과를 표시하지 않았습니다.'); return;
+  }
+  const load = u => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('시험 이미지 로드 실패')); i.src = u; });
+  try { resp.imgRes = await load(resp.result.image_data_url); } catch (e) { tuneMsg('err', e.message); return; }
+  S.trial = resp;
+  const wb = resp.wait_breakdown || {};
+  tuneMsg('ok', `frame_id ${resp.frame_id} 시험 완료 · 모델 실행 ${wb.model_run_ms !== undefined ? wb.model_run_ms.toFixed(0) + 'ms' : '?'}(원본 탐지+${NAMES[model]} 개선·탐지, 워밍업 제외 1회)` +
+    ` · 전체 대기 ${resp.wall_sec.toFixed(1)}초(모델 로딩 ${wb.model_load_sec !== undefined ? wb.model_load_sec.toFixed(1) : '?'}초·디코드·워밍업·지표·이미지 인코딩 포함). 단일 프레임 결과이며 저장하지 않고 영상 요약도 바뀌지 않았습니다.`);
+  await go(S.idx);
+}
+async function runJob() {
+  const r = S.result; if (!r || S.busy) return;
+  const err = validateDraft(); if (err) { tuneMsg('err', err); return; }
+  stop();
+  let job;
+  try { job = await post('/api/jobs', {dataset_id: r.dataset_id, video_id: r.video_id, settings: settingsBody()}); }
+  catch (e) { tuneMsg(e.status === 409 ? 'warn' : 'err', `전체 재처리를 시작하지 못했습니다: ${e.message}`); return; }
+  if (job.state === 'reused') {
+    tuneMsg('ok', job.message + (job.key === 'default' ? '' : ` (설정 키 ${job.key})`));
+    S.job = {...job, state: 'reused'}; await refreshVariants(); paintJob(); return;
+  }
+  tuneMsg('info', job.duplicate ? job.message : '전체 구간 재처리를 시작했습니다.');
+  trackJob(job);
+}
+function trackJob(job) {
+  S.job = job; busy(true); paintJob(); clearTimeout(S.jobTimer);
+  const poll = async () => {
+    try { S.job = await api(`/api/jobs?id=${S.job.id}`); } catch (e) { S.job = {...S.job, state: 'failed', error: e.message}; }
+    paintJob();
+    if (S.job.state === 'running') { S.jobTimer = setTimeout(poll, 700); return; }
+    busy(false); await refreshVariants();
+    tuneMsg(S.job.state === 'done' ? 'ok' : 'err', S.job.state === 'done' ? `전체 재처리 완료(상태 ${S.job.result_status}). "저장된 설정 결과"에서 볼 수 있습니다.` : `전체 재처리 실패: ${S.job.error}`);
+  };
+  poll();
+}
+function paintJob() {
+  const box = $('jobBox'), j = S.job; if (!box) return;
+  box.replaceChildren(); if (!j || j.state === 'reused') return;
+  const p = j.progress || {done: 0, total: 0}, pct = p.total ? Math.round(100 * p.done / p.total) : 0;
+  const where = `${j.dataset_id}/${j.video_id} · 설정 ${j.key}`;
+  const el_ = j.elapsed_sec !== undefined ? ` · 경과 ${j.elapsed_sec.toFixed(0)}초` : '';
+  const done = `완료 (상태 ${j.result_status})` + (j.model_run_sec !== undefined && j.model_run_sec !== null ? ` · 모델 실행 합계 ${j.model_run_sec.toFixed(1)}초(워밍업 제외)` : '') +
+    (j.elapsed_sec !== undefined ? ` · 전체 대기 ${j.elapsed_sec.toFixed(1)}초(모델 로딩·디코드·지표·저장 포함)` : '');
+  const state = {running: `처리 중 ${p.done}/${p.total} (${pct}%) · ${j.phase || ''}${el_}`, done, failed: `실패: ${j.error}${el_}`}[j.state] || j.state;
+  box.append(el('div', {class: 'tmsg ' + (j.state === 'failed' ? 'err' : j.state === 'done' ? 'ok' : 'info')},
+    el('span', {text: `전체 재처리 ${where} — ${state} `}), j.state === 'running' ? el('progress', {max: p.total || 1, value: p.done}) : ''));
+  if (j.state === 'done' && S.result && j.dataset_id === S.result.dataset_id && j.video_id === S.result.video_id) {
+    const b = el('button', {class: 'primary', text: '새 결과 보기'}); b.onclick = () => { S.settingsKey = j.key; loadResult(false); }; box.append(b);
+  }
+}
+
+// 현재 프레임 시험 표(영상 요약이 아님을 명시). 원본/화면 결과/시험 결과를 같은 열로 비교한다.
+function trialBlock(tr) {
+  const r = S.result, f = r.frames[S.idx], m = tr.model, wrap = el('div', {class: 'trialbox'});
+  wrap.append(el('h4', {text: `현재 프레임 시험 — frame_id ${tr.frame_id} · t=${tr.timestamp_sec.toFixed(3)}s · ${NAMES[m]} (단일 프레임, 영상 전체 평가 아님)`}));
+  wrap.append(el('div', {class: 'note', text: `시험 설정: ${tuningLabel(tr.tuning)}. 아래 "영상 요약" 표는 시험이 아니라 화면 결과(${tuningLabel(r.tuning)}) 기준입니다. 원본 행에는 시험 conf를 똑같이 적용했습니다.`}));
+  const rows = [['원본 (시험 conf)', tr.original, true], [`${NAMES[m]} · 화면 결과 설정`, f.variants[m], false], [`${NAMES[m]} · 시험 설정`, tr.result, true]];
+  const why = k => (tr.unavailable_reasons[k] || '값 없음');
+  const q = (rec, k, isTrial) => { const v = rec.quality[k]; return v === null || v === undefined ? {text: '사용 불가', title: why(k)} : {text: v.toFixed(3)}; };
+  const ev = (rec, k) => { const e = rec.detection_eval; return e && e[k] !== null && e[k] !== undefined ? {text: Number.isInteger(e[k]) ? String(e[k]) : e[k].toFixed(3)} : {text: e ? '정의 안 됨' : '정답 라벨 없음', title: why('detection_eval')}; };
+  const tab = (head, cell) => table(['변형', ...head], rows.map(([n, rec, t], i) => ({key: i === 2 ? S.model : '', cells: [{text: n}, ...cell(rec, t)]})), S.model);
+  if (S.tab === 'quality') wrap.append(tab(QUALITY.map(x => x[1]), (rec, t) => QUALITY.map(([k]) => q(rec, k, t))));
+  else if (S.tab === 'detect') wrap.append(tab(['탐지 수*', '평균 신뢰도*', 'TP', 'FP', 'FN', 'Precision', 'Recall', 'F1'], rec => [{text: String(rec.detection_count)},
+    {text: rec.mean_confidence === null ? '—' : rec.mean_confidence.toFixed(3)}, ...['tp', 'fp', 'fn', 'precision', 'recall', 'f1'].map(k => ev(rec, k))]));
+  else wrap.append(tab(['enhance ms', 'detect ms', 'total ms', '출력 해상도'], (rec, t) => [{text: rec.timing.enhance_ms.toFixed(1)}, {text: rec.timing.detect_ms.toFixed(1)},
+    {text: rec.timing.total_ms.toFixed(1) + (t ? ' (단일 측정)' : ' (처리 때 저장값)')}, {text: rec.size.join('×')}]));
+  wrap.append(el('div', {class: 'note', text: '* 탐지 수/평균 신뢰도는 정확도가 아닙니다. 정확도 지표는 정답 라벨(GT)이 있을 때만 계산됩니다. 시험 시간은 워밍업 후 1회 측정입니다.'}));
+  const {image_data_url: _a, ...o} = tr.original, {image_data_url: _b, ...rs} = tr.result;
+  const exp = {...tr, original: o, result: rs}; delete exp.imgRes;
+  const a = el('a', {class: 'dl', text: '시험 결과 JSON 내보내기', download: `${tr.dataset_id}_${tr.video_id}_frame${tr.frame_id}_${m}_trial.json`});
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(exp, null, 1)], {type: 'application/json'}));
+  wrap.append(a);
+  return wrap;
+}
+
+// ---------- 이벤트 ----------
+// 영상 선택은 통합 목록(#source, unified.js)이 받고, 기존 영상이면 아래 hook으로 숨긴 #dataset/#video를 맞춘 뒤 불러온다.
+Unified.init({
+  videos: () => S.videos,
+  datasetSources: () => (S.scenes && S.scenes.dataset_sources) || {},
+  stateLabel: s => STATE_LABEL[s] || s,
+  names: NAMES, colors: COLORS,
+  open: (ds, vid) => { S.activeScene = null; S.userOpened = S.videos.some(v => v.dataset_id === ds && v.video_id === vid); $('dataset').value = ds; listVideos(false); $('video').value = vid; loadResult(false).catch(e => banner('err', e.message)); },
+  suspend: () => { stop(); S.loadGen++; S.showSeq++; },   // 최종 실험으로 전환: 재생 정지, 진행 중인 결과/프레임 응답 무효화
+  seek: i => { stop(); go(i); },
+});
+$('model').onchange = () => { S.model = $('model').value; S.imgs.size > 400 && S.imgs.clear(); renderTuning(); if (S.result) Unified.legacyResult(S.result, S.model); go(S.idx); };   // 현재 frame 유지(재생 중이면 계속)
+function toggleFs() {
+  const st = $('stage');
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  if (!st.requestFullscreen) { banner('warn', '이 브라우저는 전체화면을 지원하지 않습니다'); return; }
+  st.requestFullscreen().catch(e => banner('warn', '전체화면을 시작하지 못했습니다: ' + e.message));
+}
+$('fs').onclick = toggleFs;
+document.addEventListener('fullscreenchange', () => { $('fs').textContent = document.fullscreenElement ? '⛶ 전체화면 종료' : '⛶ 전체화면'; });
+$('reload').onclick = () => {
+  Unified.reloadExperiment();
+  // 최종 실험을 보고 있으면 기존 결과를 다시 불러오지 않고 목록만 갱신한다
+  loadVideos(true, Unified.mode() === 'final').catch(e => banner('err', e.message));
+};
+$('prev').onclick = () => { stop(); go(S.idx - 1); };
+$('next').onclick = () => { stop(); go(S.idx + 1); };
+$('play').onclick = () => S.playing ? stop() : play();
+$('slider').oninput = e => { stop(); go(parseInt(e.target.value, 10)); };
+$('boxOrig').onchange = $('boxRes').onchange = $('boxTrial').onchange = () => go(S.idx);
+document.querySelectorAll('.steps button[data-stage]').forEach(b => b.onclick = () => { S.stage = b.dataset.stage; updateStageUi(); go(S.idx); });   // 단계 전환도 frame 유지
+document.querySelectorAll('.tabs button[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderTab(); });
+document.addEventListener('keydown', e => {
+  if (['SELECT', 'INPUT', 'VIDEO'].includes(e.target.tagName) && e.target.type !== 'range') return;
+  if (Unified.mode() === 'final') { Unified.finalKey(e); return; }   // 최종 실험 화면: 비교 영상 프레임 이동/재생
+  if (!S.result) return;
+  if (e.key === 'ArrowLeft') { stop(); go(S.idx - 1); } else if (e.key === 'ArrowRight') { stop(); go(S.idx + 1); }
+  else if (e.key === ' ') { e.preventDefault(); S.playing ? stop() : play(); }
+  else if (e.key === 'f' || e.key === 'F') toggleFs();
+});
+(async () => {
+  try { S.schema = await api('/api/tuning'); } catch (e) { banner('warn', '설정 정보를 불러오지 못했습니다: ' + e.message); }
+  try { S.scenes = await api('/api/scenes'); if (S.scenes.error) banner('warn', '추천 장면 파일 오류: ' + S.scenes.error); } catch (e) { /* 추천 장면 없음 */ }
+  // 첫 화면은 항상 합성 화질 열화 실험이다. 캐시 영상 엔진은 내부 상태만 읽고(결과를 불러오지 않음) 목록에 노출하지 않는다.
+  await loadVideos(false, true).catch(() => { /* 캐시 영상 목록은 화면에 쓰지 않음 */ });
+  await Unified.openInitialFinal();   // 사용 불가면 실험 화면에 사유를 표시(캐시 영상으로 넘어가지 않음)
+  try { const a = (await api('/api/jobs')).active; if (a && a.id) trackJob(a); } catch (e) { /* 진행 중 작업 없음 */ }
+})();
+</script>
+</body>
+</html>

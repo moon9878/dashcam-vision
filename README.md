@@ -1,3 +1,6 @@
+> **발표용 비교 시연:** [실행·발표 설명서](presentation-demo/README.md) · [영상 데이터 포함 실행용 ZIP](https://github.com/moon9878/dashcam-vision/releases/tag/presentation-v2026.11.28)
+> 전통기법·단일/반복/교차 모델·YOLO 결과를 Python 표준 라이브러리만으로 재생합니다. 아래의 기존 Streamlit 개발 앱과 별도입니다.
+
 # 저화질 블랙박스 화질 개선 및 YOLO 객체 탐지
 
 Windows 데스크톱(RTX 4060 Ti/CUDA)과 Apple Silicon Mac(MPS)에서 같은 코드를 개발하기 위한 초기 프로젝트입니다. OpenCV 기반의 보수적인 화질 개선과 Ultralytics의 **사전학습 YOLO 가중치 추론만** 포함합니다. 학습 코드는 포함하지 않습니다.

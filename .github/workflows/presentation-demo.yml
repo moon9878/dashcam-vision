@@ -1,0 +1,31 @@
+name: Presentation demo portability
+on:
+  push:
+    paths: ['presentation-demo/**', '.github/workflows/presentation-demo.yml']
+  pull_request:
+    paths: ['presentation-demo/**', '.github/workflows/presentation-demo.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.10'
+          - os: ubuntu-latest
+            python: '3.14'
+          - os: macos-latest
+            python: '3.14'
+          - os: windows-latest
+            python: '3.14'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Standard-library replay tests
+        run: python -S -m unittest discover -s presentation-demo/tests -v
