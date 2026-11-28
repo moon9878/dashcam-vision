@@ -4,7 +4,7 @@
 
 ## 가장 빠른 시작: 실행용 ZIP
 
-1. [GitHub Releases](https://github.com/moon9878/dashcam-vision/releases)에서 **vision-demo-2026.11.28.zip**을 받습니다. `Source code (zip)`은 코드만 있으므로 발표용 데이터가 포함된 이름의 파일을 고르세요. 비공개 저장소이므로 저장소 접근 권한이 있는 GitHub 계정으로 로그인해야 합니다.
+1. [GitHub Releases](https://github.com/moon9878/dashcam-vision/releases)에서 **vision-demo-2026.11.28.zip**을 받습니다. `Source code (zip)`은 코드만 있으므로 발표용 데이터가 포함된 이름의 파일을 고르세요. 공개 저장소이므로 GitHub 계정이나 로그인 없이 다운로드할 수 있습니다.
 2. ZIP 전체를 압축 해제합니다. 압축파일 안에서 직접 실행하면 안 됩니다.
 3. Windows는 `start_windows.bat`, macOS는 `start_macos.command`, Linux는 `start_linux.sh`를 실행합니다.
 4. 브라우저가 열리면 소스·열화 조건과 비교 방식을 고릅니다. 자동으로 안 열리면 `http://127.0.0.1:8765/`에 접속합니다.
