@@ -1,0 +1,4 @@
+[server]
+# Allow large dashcam uploads (default is 200 MB). Local samples in data/input/web_samples
+# can be selected without uploading.
+maxUploadSize = 2048

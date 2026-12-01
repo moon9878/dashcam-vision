@@ -1,0 +1,76 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<style>
+body{font:14px sans-serif;margin:0;color:#eee}
+#tools{background:#252a30;padding:6px}
+canvas{display:block;max-width:100%;cursor:crosshair;border:1px solid #888;touch-action:none;outline:none}
+button,select,input{padding:5px;margin:2px}
+input[type=number]{width:65px}
+#status{color:#9cd;font-variant-numeric:tabular-nums}
+#dirty{color:#fc6;font-weight:bold}
+</style>
+<div id="tools">
+<label>동작 <select id="mode"><option value="edit">박스 선택·이동·크기 수정</option><option value="add">새 박스 그리기</option><option value="pan">화면 이동(확대 시)</option></select></label>
+<label>박스 <select id="selection"><option value="-1">선택 없음</option></select></label>
+<label>클래스 <select id="cls"><option>person</option><option>bicycle</option><option>car</option><option>motorcycle</option><option>bus</option><option>truck</option></select></label><button id="applyclass">클래스 적용</button><button id="delete">선택 박스 삭제</button>
+<button id="undo">이전 편집 취소</button><button id="clear">모두 지우기</button><span id="count"></span> <span id="dirty"></span><br>
+<label>x1<input id="x1" type="number"></label><label>y1<input id="y1" type="number"></label><label>x2<input id="x2" type="number"></label><label>y2<input id="y2" type="number"></label><button id="applycoords">좌표 적용</button>
+<span style="margin-left:10px">확대 <button id="zoomout">−</button><select id="zoom"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option><option value="6">6×</option><option value="8">8×</option></select><button id="zoomin">+</button>
+<button id="zoombox">선택 박스 확대</button><button id="zoomfit">전체 보기</button></span>
+<label><input id="showboxes" type="checkbox" checked> 박스 표시 (B)</label>
+<div id="status"></div>
+<div>박스를 클릭해 선택하고 드래그하면 이동합니다. 모서리를 끌면 크기가 바뀝니다. 확대 중에는 ‘화면 이동’ 동작 또는 마우스 오른쪽 버튼 드래그로 화면을 옮기고, Ctrl+휠로 커서 위치를 중심으로 확대합니다. 좌표는 항상 원본 픽셀 기준입니다.</div></div>
+<canvas id="canvas" tabindex="0"></canvas>
+<script>
+const canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d'),img=new Image();
+const $=id=>document.getElementById(id),clone=x=>JSON.parse(JSON.stringify(x));
+const ZOOMS=[1,2,3,4,6,8];
+let boxes=[],imageId=null,revision=0,start=null,selected=-1,drag=null,history=[];
+let s0=1,zoom=1,vx=0,vy=0,s=1,initialJson='[]',panning=null;
+function send(type,extra={}){parent.postMessage({isStreamlitMessage:true,type,...extra},'*')}
+function emit(){send('streamlit:setComponentValue',{value:{image_id:imageId,revision,boxes},dataType:'json'})}
+// ---- single image<->canvas transform: canvas px = (image px - view origin) * s ; used by every input path
+function clampView(){const W=img.naturalWidth,H=img.naturalHeight,vw=canvas.width/s,vh=canvas.height/s;vx=Math.max(0,Math.min(vx,Math.max(0,W-vw)));vy=Math.max(0,Math.min(vy,Math.max(0,H-vh)))}
+function toImage(clientX,clientY){const r=canvas.getBoundingClientRect(),cx=(clientX-r.left)*canvas.width/r.width,cy=(clientY-r.top)*canvas.height/r.height;return [Math.max(0,Math.min(img.naturalWidth,vx+cx/s)),Math.max(0,Math.min(img.naturalHeight,vy+cy/s))]}
+function toCanvas(x,y){return [(x-vx)*s,(y-vy)*s]}
+function point(e){return toImage(e.clientX,e.clientY)}
+function layout(){if(!img.naturalWidth)return;s0=Math.min(1,Math.max(240,window.innerWidth-8)/img.naturalWidth);canvas.width=Math.round(img.naturalWidth*s0);canvas.height=Math.min(Math.round(img.naturalHeight*s0),780);s=s0*zoom;clampView();paint();send('streamlit:setFrameHeight',{height:canvas.height+$('tools').offsetHeight+15})}
+function setZoom(z,ax,ay){z=Math.max(1,Math.min(8,z));if(ax==null){ax=vx+canvas.width/s/2;ay=vy+canvas.height/s/2}const cx=(ax-vx)*s,cy=(ay-vy)*s;zoom=z;s=s0*zoom;vx=ax-cx/s;vy=ay-cy/s;clampView();const near=ZOOMS.reduce((a,b)=>Math.abs(b-z)<Math.abs(a-z)?b:a);$('zoom').value=String(near);paint()}
+function status(msg){$('status').textContent=`확대 ${zoom.toFixed(1)}× · 화면 배율 ${s.toFixed(3)} · 보이는 원본 영역 x ${Math.round(vx)}–${Math.round(vx+canvas.width/s)}, y ${Math.round(vy)}–${Math.round(vy+canvas.height/s)}${msg?' · '+msg:''}`}
+function controls(){const sel=$('selection');sel.replaceChildren(new Option('선택 없음','-1'));boxes.forEach((b,i)=>sel.add(new Option(`${i+1}: ${b.class}${b.confidence!=null?' '+Math.round(b.confidence*100)+'%':''}`,String(i))));sel.value=String(selected);if(selected>=0){$('cls').value=boxes[selected].class;['x1','y1','x2','y2'].forEach((k,j)=>$(k).value=boxes[selected].xyxy[j])}$('count').textContent=boxes.length+'개';const dirty=JSON.stringify(boxes)!==initialJson;$('dirty').textContent=dirty?'● 저장 안 된 편집':'';try{window.parent.onbeforeunload=dirty?(e=>{e.preventDefault();e.returnValue='';return ''}):null}catch(_){}}
+function paint(){if(!img.complete||!img.naturalWidth)return;clampView();ctx.imageSmoothingEnabled=s<2;ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,vx,vy,canvas.width/s,canvas.height/s,0,0,canvas.width,canvas.height);
+ if($('showboxes').checked)boxes.forEach((b,i)=>{const [x1,y1,x2,y2]=b.xyxy,[a,c]=toCanvas(x1,y1),[d,f]=toCanvas(x2,y2);ctx.strokeStyle=i===selected?'#ffdd00':'#00ff77';ctx.lineWidth=i===selected?3:2;ctx.strokeRect(a,c,d-a,f-c);ctx.font='14px sans-serif';ctx.fillStyle=ctx.strokeStyle;ctx.fillText(`${i+1} ${b.class}`,a,Math.max(14,c-3));if(i===selected)for(const [x,y] of [[a,c],[d,c],[a,f],[d,f]])ctx.fillRect(x-4,y-4,8,8)});
+ else{ctx.fillStyle='rgba(0,0,0,.55)';ctx.fillRect(4,4,150,22);ctx.fillStyle='#fff';ctx.font='13px sans-serif';ctx.fillText('원본 보기 (박스 숨김)',10,20)}
+ status()}
+function snapshot(){history.push(clone(boxes));if(history.length>50)history.shift()}
+function commit(){controls();paint();emit()}
+canvas.oncontextmenu=e=>e.preventDefault();
+canvas.onpointerdown=e=>{canvas.focus();const r=canvas.getBoundingClientRect();if(e.button===2||$('mode').value==='pan'){panning={cx:e.clientX,cy:e.clientY,vx,vy};try{canvas.setPointerCapture(e.pointerId)}catch(_){};canvas.style.cursor='grabbing';return}
+ const p=point(e);start=p;drag=null;try{canvas.setPointerCapture(e.pointerId)}catch(_){};if($('mode').value==='add')return;let corner=-1;if(selected>=0){const b=boxes[selected].xyxy;corner=[[b[0],b[1]],[b[2],b[1]],[b[0],b[3]],[b[2],b[3]]].findIndex(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<10/s)}
+ if(corner<0){const hits=boxes.map((b,i)=>({b,i})).filter(({b})=>p[0]>=b.xyxy[0]&&p[0]<=b.xyxy[2]&&p[1]>=b.xyxy[1]&&p[1]<=b.xyxy[3]).sort((a,b)=>(a.b.xyxy[2]-a.b.xyxy[0])*(a.b.xyxy[3]-a.b.xyxy[1])-(b.b.xyxy[2]-b.b.xyxy[0])*(b.b.xyxy[3]-b.b.xyxy[1]));selected=hits.length?hits[0].i:-1}
+ if(selected>=0){snapshot();drag={box:clone(boxes[selected]),corner}}controls();paint()};
+canvas.onpointermove=e=>{if(panning){const r=canvas.getBoundingClientRect(),k=canvas.width/r.width;vx=panning.vx-(e.clientX-panning.cx)*k/s;vy=panning.vy-(e.clientY-panning.cy)*k/s;paint();return}
+ const p=toImage(e.clientX,e.clientY);status(`커서 원본 좌표 (${Math.round(p[0])}, ${Math.round(p[1])})`);if(!start)return;
+ if($('mode').value==='add'){paint();const [a,c]=toCanvas(start[0],start[1]),[d,f]=toCanvas(p[0],p[1]);ctx.strokeStyle='#ffcc00';ctx.strokeRect(a,c,d-a,f-c);return}
+ if(!drag)return;let b=drag.box.xyxy.slice();if(drag.corner>=0){b[drag.corner%2===0?0:2]=p[0];b[drag.corner<2?1:3]=p[1];b=[Math.min(b[0],b[2]),Math.min(b[1],b[3]),Math.max(b[0],b[2]),Math.max(b[1],b[3])]}
+ else{const dx=Math.max(-b[0],Math.min(img.naturalWidth-b[2],p[0]-start[0])),dy=Math.max(-b[1],Math.min(img.naturalHeight-b[3],p[1]-start[1]));b=[b[0]+dx,b[1]+dy,b[2]+dx,b[3]+dy]}
+ const keep=boxes[selected];boxes[selected]={class:drag.box.class,xyxy:b.map(Math.round)};paint()};
+canvas.onpointerup=e=>{if(panning){panning=null;canvas.style.cursor='crosshair';paint();return}if(!start)return;
+ if($('mode').value==='add'){const p=point(e),a=start,xyxy=[Math.min(a[0],p[0]),Math.min(a[1],p[1]),Math.max(a[0],p[0]),Math.max(a[1],p[1])].map(Math.round);if(xyxy[2]>xyxy[0]&&xyxy[3]>xyxy[1]){snapshot();boxes.push({class:$('cls').value,xyxy});selected=boxes.length-1}}
+ else if(drag){const b=boxes[selected].xyxy;if(b[2]<=b[0]||b[3]<=b[1])boxes[selected]=drag.box;else if(JSON.stringify(b)===JSON.stringify(drag.box.xyxy))history.pop()}
+ start=null;drag=null;commit()};
+canvas.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();const p=toImage(e.clientX,e.clientY);setZoom(zoom*(e.deltaY<0?1.25:0.8),p[0],p[1])},{passive:false});
+canvas.onkeydown=e=>{if(e.key==='b'||e.key==='B'){$('showboxes').checked=!$('showboxes').checked;paint()}};
+$('showboxes').onchange=paint;
+$('zoom').onchange=()=>setZoom(Number($('zoom').value));
+$('zoomin').onclick=()=>setZoom(zoom*1.5);$('zoomout').onclick=()=>setZoom(zoom/1.5);$('zoomfit').onclick=()=>{zoom=1;s=s0;vx=0;vy=0;$('zoom').value='1';paint()};
+$('zoombox').onclick=()=>{if(selected<0)return;const b=boxes[selected].xyxy,w=b[2]-b[0],h=b[3]-b[1],target=Math.min(canvas.width/(w*2.5),canvas.height/(h*2.5)),z=Math.max(1,Math.min(8,target/s0));zoom=z;s=s0*zoom;vx=(b[0]+b[2])/2-canvas.width/s/2;vy=(b[1]+b[3])/2-canvas.height/s/2;clampView();const near=ZOOMS.reduce((a,c)=>Math.abs(c-z)<Math.abs(a-z)?c:a);$('zoom').value=String(near);paint()};
+$('selection').onchange=()=>{selected=Number($('selection').value);controls();paint()};
+$('applyclass').onclick=()=>{if(selected<0)return;snapshot();boxes[selected].class=$('cls').value;delete boxes[selected].confidence;commit()};
+$('applycoords').onclick=()=>{if(selected<0)return;const b=['x1','y1','x2','y2'].map(k=>Number($(k).value));if(!b.every(Number.isFinite)||!(b[0]>=0&&b[1]>=0&&b[2]>b[0]&&b[3]>b[1]&&b[2]<=img.naturalWidth&&b[3]<=img.naturalHeight))return;snapshot();boxes[selected].xyxy=b;delete boxes[selected].confidence;commit()};
+$('delete').onclick=()=>{if(selected<0)return;snapshot();boxes.splice(selected,1);selected=-1;commit()};
+$('undo').onclick=()=>{if(!history.length)return;boxes=history.pop();selected=-1;commit()};
+$('clear').onclick=()=>{snapshot();boxes=[];selected=-1;commit()};
+window.addEventListener('resize',layout);
+window.addEventListener('message',e=>{if(e.data.type!=='streamlit:render')return;const a=e.data.args;if(a.image_id!==imageId||a.revision!==revision){imageId=a.image_id;revision=a.revision;boxes=clone(a.boxes);initialJson=JSON.stringify(clone(a.saved_boxes!=null?a.saved_boxes:a.boxes));selected=-1;history=[];zoom=1;vx=0;vy=0;img.onload=()=>{controls();layout()};img.src=a.image;}});
+send('streamlit:componentReady',{apiVersion:1});send('streamlit:setFrameHeight',{height:500});
+</script></html>
