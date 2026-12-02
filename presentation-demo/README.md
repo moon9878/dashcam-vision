@@ -30,6 +30,7 @@ Python이 없으면 [python.org](https://www.python.org/downloads/)에서 Python
 
 ## 포함 범위
 
+- 결과 표·그래프 PNG 13장: `docs/figures/` ([목록](docs/figures/README.md))
 - 소스 장면 2개 × 합성 열화 7종 = 입력 14개, 각 60프레임·30fps·2초·640×360
 - 원본 입력 포함 비교 방식 12개, UI 선택지 8개, 화질 기록 10,080행
 - 참조를 포함한 YOLO 기록 10,920행, 저장 MP4 588개, 표·그래프·중간 프레임 모자이크
