@@ -1,0 +1,196 @@
+{
+ "n_images": 1000,
+ "gt": {
+  "car": 8903,
+  "person": 785,
+  "truck": 204,
+  "bus": 72,
+  "bicycle": 46,
+  "motorcycle": 24
+ },
+ "images_with": {
+  "car": 985,
+  "person": 230,
+  "truck": 152,
+  "bus": 63,
+  "bicycle": 32,
+  "motorcycle": 18
+ },
+ "ap": {
+  "original": {
+   "car": 0.4088970652425172,
+   "person": 0.3390740026728831,
+   "truck": 0.1501153063205281,
+   "bus": 0.19486704796244045,
+   "bicycle": 0.12018198387344456,
+   "motorcycle": 0.07057205720572057,
+   "mAP50": 0.21395124387958897
+  },
+  "gamma_05": {
+   "car": 0.37010797322681876,
+   "person": 0.3264896149821673,
+   "truck": 0.12253931118291093,
+   "bus": 0.15535731248737503,
+   "bicycle": 0.11975573697119905,
+   "motorcycle": 0.030845392231530842,
+   "mAP50": 0.18751589018033366
+  },
+  "sci_p1": {
+   "car": 0.3278919452030612,
+   "person": 0.3314554598169513,
+   "truck": 0.10019970602215143,
+   "bus": 0.11833425992668922,
+   "bicycle": 0.10495436576446548,
+   "motorcycle": 0.05651192365205857,
+   "mAP50": 0.17322461006422954
+  },
+  "gamma_sci": {
+   "car": 0.2500882846119716,
+   "person": 0.2220554577463091,
+   "truck": 0.06841421052316034,
+   "bus": 0.038529178973079836,
+   "bicycle": 0.06590423589687334,
+   "motorcycle": 0.008114466908875762,
+   "mAP50": 0.10885097244337832
+  },
+  "sci_gamma": {
+   "car": 0.3135270556006531,
+   "person": 0.3074056744022208,
+   "truck": 0.08998022491800751,
+   "bus": 0.10439003552317107,
+   "bicycle": 0.0838022375043676,
+   "motorcycle": 0.026952695269526955,
+   "mAP50": 0.15434298720299114
+  }
+ },
+ "tp_fp_at_.25": {
+  "original|car": [
+   2308,
+   639
+  ],
+  "original|person": [
+   170,
+   46
+  ],
+  "original|truck": [
+   39,
+   101
+  ],
+  "original|bus": [
+   19,
+   49
+  ],
+  "original|bicycle": [
+   3,
+   4
+  ],
+  "original|motorcycle": [
+   2,
+   5
+  ],
+  "gamma_05|car": [
+   2108,
+   811
+  ],
+  "gamma_05|person": [
+   161,
+   47
+  ],
+  "gamma_05|truck": [
+   42,
+   153
+  ],
+  "gamma_05|bus": [
+   17,
+   56
+  ],
+  "gamma_05|bicycle": [
+   3,
+   3
+  ],
+  "gamma_05|motorcycle": [
+   1,
+   6
+  ],
+  "sci_p1|car": [
+   1960,
+   909
+  ],
+  "sci_p1|person": [
+   177,
+   58
+  ],
+  "sci_p1|truck": [
+   35,
+   128
+  ],
+  "sci_p1|bus": [
+   15,
+   67
+  ],
+  "sci_p1|bicycle": [
+   4,
+   2
+  ],
+  "sci_p1|motorcycle": [
+   1,
+   1
+  ],
+  "gamma_sci|car": [
+   1188,
+   274
+  ],
+  "gamma_sci|person": [
+   99,
+   29
+  ],
+  "gamma_sci|truck": [
+   24,
+   84
+  ],
+  "gamma_sci|bus": [
+   6,
+   36
+  ],
+  "gamma_sci|bicycle": [
+   1,
+   1
+  ],
+  "gamma_sci|motorcycle": [
+   0,
+   1
+  ],
+  "sci_gamma|car": [
+   1773,
+   740
+  ],
+  "sci_gamma|person": [
+   154,
+   62
+  ],
+  "sci_gamma|truck": [
+   34,
+   123
+  ],
+  "sci_gamma|bus": [
+   14,
+   57
+  ],
+  "sci_gamma|bicycle": [
+   3,
+   3
+  ],
+  "sci_gamma|motorcycle": [
+   1,
+   2
+  ]
+ },
+ "mean_luma": {
+  "original": 30.38608255787037,
+  "gamma_05": 75.78660531394675,
+  "sci_p1": 103.54940982060184,
+  "gamma_sci": 202.41974641927084,
+  "sci_gamma": 149.32829709201388
+ },
+ "bootstrap": 2000
+}
