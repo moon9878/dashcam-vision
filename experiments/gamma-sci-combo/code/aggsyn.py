@@ -1,6 +1,6 @@
 import os
 import json,glob,sys,statistics as st
-S=sys.argv[1]; R=os.environ['CV_ROOT']+'/claude-cli_협업/tasks/traditional-demo-39b4df3c/experiment/results/'
+S=sys.argv[1]; R=os.environ['CV_ROOT']+'/traditional-demo/experiment/results/'
 fr={};dt={}
 for l in open(R+'frames.jsonl'):
     d=json.loads(l); fr[d['clip_id'],d['method'],d['frame_id']]=d

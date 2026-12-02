@@ -2,8 +2,8 @@ import os
 import sys,json
 sys.dont_write_bytecode=True
 from pathlib import Path
-X=Path(os.environ['CV_ROOT'],'claude-cli_협업','tasks','degradation-chains-a082057d'); sys.path.insert(0,str(X))
-T=X.parent/'traditional-demo-39b4df3c/experiment/results'; R=X/'experiment/results'
+X=Path(os.environ['CV_ROOT'],'degradation-chains'); sys.path.insert(0,str(X))
+T=X.parent/'traditional-demo/experiment/results'; R=X/'experiment/results'
 import numpy as np,cv2
 from nightdemo import degradation_experiment as D
 from nightdemo.models import load_assets_config,load_models

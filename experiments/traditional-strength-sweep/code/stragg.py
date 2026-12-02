@@ -1,9 +1,9 @@
 import sys,json,glob,os,csv,statistics as st
 sys.dont_write_bytecode=True
 import numpy as np
-S,O=sys.argv[1:3]; B=os.environ['CV_ROOT']+'/claude-cli_협업/tasks/'
+S,O=sys.argv[1:3]; B=os.environ['CV_ROOT']+'/'
 src=open(S+'/gen/degagg.py').read(); i=src.index('def iou'); j=src.index('res={m:'); exec(src[i:j])
-sys.path.insert(0,B+'degradation-chains-a082057d'); from nightdemo import metrics as MT
+sys.path.insert(0,B+'degradation-chains'); from nightdemo import metrics as MT
 C=['car','person','motorcycle']
 J={os.path.basename(f)[:-5]:json.load(open(f)) for f in glob.glob(S+'/str/*.json')}; L={c:json.load(open(f'{S}/deg/{c}.json')) for c in J}
 assert len(J)==14 and all([r['i'] for r in v]==list(range(60)) for v in J.values())
@@ -25,7 +25,7 @@ ref={k:st.fmean(st.fmean(r['ref'][k] for r in v) for v in rr) for k in('niqe','b
 # 참조 탐지 대조 및 기존 방식의 클래스별 전체 값
 refeq=all(n3(a['ref']['pred'])==n3(b['pred']['reference']) for c,v in J.items() if c.endswith('lowlight') for a,b in zip(v,L[c]))
 fr={}
-for l in open(B+'traditional-demo-39b4df3c/experiment/results/frames.jsonl'):
+for l in open(B+'traditional-demo/experiment/results/frames.jsonl'):
     d=json.loads(l)
     if d['method']=='gamma_05': fr[d['clip_id'],d['frame_id']]=d
 ctl=max(abs(r['ctl'][k]-fr[c,r['i']][k]) for c,v in J.items() for r in v if 'ctl' in r for k in Q5)

@@ -394,5 +394,13 @@ class ServerTest(unittest.TestCase):
         self.assertIn('--data', out.getvalue())
 
 
+class ReplayCopyTest(unittest.TestCase):
+    def test_replay_experiment_matches_research_code(self):
+        a, b = HERE / 'replay' / 'experiment.py', HERE / 'research-code' / 'nightdemo' / 'experiment.py'
+        if not (a.is_file() and b.is_file()):
+            raise unittest.SkipTest('replay 사본 또는 research-code 원본이 없습니다')
+        self.assertEqual(a.read_bytes(), b.read_bytes(), 'replay/experiment.py가 research-code 원본과 달라졌습니다')
+
+
 if __name__ == '__main__':
     unittest.main()
