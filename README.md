@@ -33,12 +33,12 @@
 ## 저장소 구성
 
 ```text
-presentation-demo/     발표용 비교 시연 (Python 표준 라이브러리만으로 저장된 결과 재생)
+presentation-demo/     로컬 시연 (Python 표준 라이브러리만으로 저장된 결과 재생)
   serve.py               로컬 웹 서버 (기본 포트 8765)
   web/                   비교 화면 (HTML, JavaScript Canvas 그래프)
   replay/                저장된 실험 결과를 읽는 모듈
   research-code/         실험을 수행한 원본 코드 (훼손 생성, 모델 실행, 지표, 탐지)
-  docs/                  발표 설명서, 결과 해석, 코드 안내, 출처
+  docs/                  결과 해석, 코드 안내, 출처
   tests/                 시연 서버·패키지 테스트 (GitHub Actions: Windows·macOS·Ubuntu)
 experiments/           보고서 수치를 만든 측정 코드와 결과 (유사 AP50, 강도 비교, 조합, BDD100K 야간)
 app.py, src/, scripts/ 초기 프로토타입 (Streamlit 이미지 데모, 아래 참고)
@@ -47,7 +47,6 @@ app.py, src/, scripts/ 초기 프로토타입 (Streamlit 이미지 데모, 아�
 ## 문서
 
 - [시연 실행 방법](presentation-demo/README.md)
-- [발표 설명서](presentation-demo/docs/PRESENTATION_GUIDE.md): 연구 질문, 기법 선정 이유, 원리
 - [실험 결과와 해석](presentation-demo/docs/RESULTS.md)
 - [코드와 데이터 흐름](presentation-demo/docs/CODE_WALKTHROUGH.md)
 - [출처와 이용 조건](presentation-demo/docs/SOURCES.md): 영상 데이터와 모델의 출처·라이선스
@@ -60,7 +59,7 @@ app.py, src/, scripts/ 초기 프로토타입 (Streamlit 이미지 데모, 아�
 
 ## 초기 프로토타입: Streamlit 이미지 데모
 
-프로젝트 초반에 만든 이미지 한 장용 데모입니다. 최종 실험과 발표 시연은 위의 `presentation-demo/`와 `experiments/`이며, 이 데모는 별도로 실행합니다.
+프로젝트 초반에 만든 이미지 한 장용 데모입니다. 최종 실험과 로컬 시연은 위의 `presentation-demo/`와 `experiments/`이며, 이 데모는 별도로 실행합니다.
 
 ```text
 app.py                        Streamlit 이미지 데모 (업로드 → 화질 개선 → YOLO11n 탐지)
