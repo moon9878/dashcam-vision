@@ -4,7 +4,7 @@
 
 ## 가장 빠른 시작: 실행용 ZIP
 
-1. [GitHub Releases](https://github.com/moon9878/dashcam-vision/releases)에서 **vision-demo-2026.11.28.zip**을 받습니다. `Source code (zip)`은 코드만 있으므로 발표용 데이터가 포함된 이름의 파일을 고르세요. 공개 저장소이므로 GitHub 계정이나 로그인 없이 다운로드할 수 있습니다.
+1. [GitHub Releases](https://github.com/moon9878/dashcam-vision/releases)에서 **vision-demo-2026.12.02.zip**을 받습니다. `Source code (zip)`은 코드만 있으므로 발표용 데이터가 포함된 이름의 파일을 고르세요. 공개 저장소이므로 GitHub 계정이나 로그인 없이 다운로드할 수 있습니다.
 2. ZIP 전체를 압축 해제합니다. 압축파일 안에서 직접 실행하면 안 됩니다.
 3. Windows는 `start_windows.bat`, macOS는 `start_macos.command`, Linux는 `start_linux.sh`를 실행합니다.
 4. 브라우저가 열리면 소스·열화 조건과 비교 방식을 고릅니다. 자동으로 안 열리면 `http://127.0.0.1:8765/`에 접속합니다.
@@ -42,6 +42,7 @@ Python이 없으면 [python.org](https://www.python.org/downloads/)에서 Python
 - 원본 입력 포함 비교 방식 12개, UI 선택지 8개, 화질 기록 10,080행
 - 참조를 포함한 YOLO 기록 10,920행, 저장 MP4 588개, 표·그래프·중간 프레임 모자이크
 - 원본 실험을 수행한 프로젝트 코드 `research-code/`(참고·개발용)
+- 이 저장소 전체의 소스코드 스냅숏 `source/`(Streamlit 앱, 시연 코드, `experiments/` 측정 코드와 결과 포함)
 
 **이 ZIP은 결과 재생용입니다.** 파일 크기를 줄이기 위해 개별 평가 프레임 PNG와 모델 가중치·외부 모델 소스는 포함하지 않습니다. MP4는 표시용이며 저장된 PSNR/SSIM/LPIPS 등은 이전 실행에서 박스 없는 PNG로 계산한 값입니다. 공유용 패키지의 실행 속도는 모델의 추론 속도가 아닙니다. 새 영상 추론이나 모든 실험의 재실행에는 원본 입력·프레임·가중치·별도 Python 환경을 준비해야 합니다.
 

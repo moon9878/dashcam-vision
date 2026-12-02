@@ -1,4 +1,6 @@
-> **발표용 비교 시연:** [실행·발표 설명서](presentation-demo/README.md) · [영상 데이터 포함 실행용 ZIP](https://github.com/moon9878/dashcam-vision/releases/tag/presentation-v2026.11.28)
+> **한 번에 받기(소스코드 + 시연 실행):** [Releases의 vision-demo-2026.12.02.zip](https://github.com/moon9878/dashcam-vision/releases/tag/presentation-v2026.12.02)을 받아 압축을 풀고, Windows는 `start_windows.bat`, macOS는 `start_macos.command`를 실행하면 브라우저에서 `http://127.0.0.1:8765/`가 열립니다. Python 3.10 이상만 있으면 되고(pip 설치·GPU·인터넷 불필요), 이 저장소의 전체 소스코드는 ZIP 안의 `source/` 폴더에 들어 있습니다.
+>
+> **발표용 비교 시연:** [실행·발표 설명서](presentation-demo/README.md) · **실험 코드와 결과:** [experiments/](experiments/README.md)
 > 전통기법·단일/반복/교차 모델·YOLO 결과를 Python 표준 라이브러리만으로 재생합니다. 아래의 기존 Streamlit 개발 앱과 별도입니다.
 
 # 저화질 블랙박스 화질 개선 및 YOLO 객체 탐지
