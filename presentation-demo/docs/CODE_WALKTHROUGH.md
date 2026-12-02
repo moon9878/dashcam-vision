@@ -28,7 +28,7 @@ flowchart LR
 | 파일 | 역할 | 왜 분리했는가 |
 |---|---|---|
 | `serve.py` | 표준 HTTP 서버, API·정적 파일·MP4 Range 전송 | 외부 Python 패키지 없이 로컬 재생 |
-| `replay/experiment.py` | 저장된 요약·프레임 기록 읽기, 경로 검증, API 데이터 구성 | 검증된 기존 결과 계약 재사용 |
+| `replay/experiment.py` | 저장된 요약·프레임 기록 읽기, 경로 검증, API 데이터 구성 | 검증된 기존 결과 계약 재사용. `research-code/nightdemo/experiment.py`와 같은 파일을 일부러 복사해 둔 것으로, 시연은 이 사본만 쓰고 원본은 `research-code/nightdemo/server.py`가 씁니다. 두 파일이 같은지는 `tests/test_portable.py`가 확인합니다 |
 | `web/index.html` | 영상·컨트롤·표·그래프 영역 | 화면 구성 |
 | `web/unified.js` | 소스/방식 선택, 영상 전환, 지표 연결, 프레임 이동 | UI 상태와 저장 결과 연결 |
 | `web/trends.js` | Canvas 선 그래프·산점도·툴팁·클릭 | 외부 차트 라이브러리나 CDN 없이 오프라인 동작 |

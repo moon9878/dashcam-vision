@@ -1,7 +1,7 @@
 import os
 import sys,json,hashlib,time,csv
 sys.dont_write_bytecode=True
-R=os.environ['CV_ROOT']+'/'; X=R+'claude-cli_협업/tasks/degradation-chains-a082057d/'
+R=os.environ['CV_ROOT']+'/'; X=R+'degradation-chains/'
 sys.path.insert(0,X)
 import numpy as np,cv2,torch
 from nightdemo.models import load_assets_config,load_models
@@ -12,7 +12,7 @@ O=Path(sys.argv[1]);K,NW=int(sys.argv[2]),int(sys.argv[3]); CFG=dict(conf=.001,i
 A=load_assets_config(X+'runtime/assets.json'); m=load_models(A,CFG)
 assert all(v['status']=='ok' for v in m['info'].values()),m['info']
 E=dict(m['enhancers']); r=load_ruas(A['ruas'],torch); E['ruas']=r[0] if isinstance(r,tuple) else r
-det=m['detector']; D=Path(R+'tasks/nightvision-mvp-e1620a1a/data/bdd_sample')
+det=m['detector']; D=Path(R+'bdd_sample')
 idx=json.load(open(D/'index.json')); PILOT={s['name'] for s in idx['samples']}
 lut=lambda g:np.rint(255*(np.arange(256)/255.)**g).astype(np.uint8)
 def clahe(c):

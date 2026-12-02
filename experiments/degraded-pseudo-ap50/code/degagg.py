@@ -1,8 +1,8 @@
 import sys,json,glob,csv,os,statistics as st
 sys.dont_write_bytecode=True
 import numpy as np
-S,O=sys.argv[1:3]; B=os.environ['CV_ROOT']+'/claude-cli_협업/tasks/'
-sys.path.insert(0,B+'degradation-chains-a082057d'); from nightdemo import metrics as MT
+S,O=sys.argv[1:3]; B=os.environ['CV_ROOT']+'/'
+sys.path.insert(0,B+'degradation-chains'); from nightdemo import metrics as MT
 C=['car','person','motorcycle']; J={}
 for f in sorted(glob.glob(S+'/deg/*.json')):
     r=json.load(open(f)); assert [x['i'] for x in r]==list(range(60)); J[os.path.basename(f)[:-5]]=r
@@ -34,7 +34,7 @@ for d in DG:
             v=MT.average_precision(G,Q,c,.5); md=max(md,abs(a-v));n+=1
         res[m][d]=dict(o,mAP50=st.fmean(o.values()),tp=t/120,fp=fp/120,gt=g/120)
 old={}
-for l in open(B+'traditional-demo-39b4df3c/experiment/results/detection/frames.jsonl'):
+for l in open(B+'traditional-demo/experiment/results/detection/frames.jsonl'):
     x=json.loads(l); old[x['clip_id'],x['method'],x['frame_id']]=sorted((b['class_name'],round(b['confidence'],4),*[round(v,2) for v in b['xyxy']]) for b in x['boxes'])
 e=t=0; ec=0;bad={}
 for cl,rs in J.items():
